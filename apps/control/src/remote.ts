@@ -24,9 +24,12 @@ export async function awaitRemote(store: RemoteStore, request: MentionRequest, r
 }
 
 export function remoteHandler(pairs: PairingStore, store: RemoteStore,
-  github: Pick<GitHubGateway,"authorize"|"refs"|"sourceToken">, scope: RunnerScope) {
+  github: Pick<GitHubGateway,"authorize"|"refs"|"sourceToken">, scope: RunnerScope,
+  lifetime: AbortSignal = new AbortController().signal) {
   return async (req: IncomingMessage, res: ServerResponse) => {
+    lifetime.throwIfAborted();
     const reply = (status: number, body?: object) => {
+      lifetime.throwIfAborted();
       res.writeHead(status, {"Content-Type":"application/json", "Cache-Control":"no-store"});
       res.end(body && JSON.stringify(body));
     };
@@ -51,7 +54,8 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
       if (Object.keys(input).length) return reply(400);
       const job = await store.claim(scope,runnerId);
       if (!job) return reply(204);
-      const signal = AbortSignal.timeout(45_000);
+      const signal = AbortSignal.any([lifetime, AbortSignal.timeout(45_000)]);
+      signal.throwIfAborted();
       if (!await github.authorize(job.request, signal)) {await store.cancel(job.jobId); return reply(204);}
       const current = await github.refs(job.request,signal);
       if (!current || current.base !== job.refs.base || current.head !== job.refs.head) {

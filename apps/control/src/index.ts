@@ -15,6 +15,7 @@ import { RemoteStore } from "./remote-store.ts";
 import { awaitRemote, remoteHandler } from "./remote.ts";
 import { UsageStore } from "./usage-store.ts";
 import { assessmentAdmission, dailyAssessmentLimit } from "./assessment-budget.ts";
+import { LifecycleError, LifecycleStore, type ServiceLease } from "./lifecycle-store.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -28,6 +29,22 @@ async function main() {
   if (![installation, repository].every(id => /^[1-9]\d{0,19}$/.test(id))) throw new Error("Invalid repository or installation ID.");
   const scope = {installationId: installation, repoId: repository};
   const args = process.argv.slice(2);
+  if (args[0] === "--disconnect" || args[0] === "--connect") {
+    if (args.length !== 1) throw new LifecycleError("Run --disconnect or --connect without arguments for the configured repository.");
+    const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    try {
+      const lifecycle = new LifecycleStore(pool);
+      await lifecycle.init();
+      if (args[0] === "--disconnect") {
+        await lifecycle.disconnect(scope);
+        console.log("Disconnected the repository and removed its stored control data. Published GitHub comments, local caches and backups require separate cleanup.");
+      } else {
+        await lifecycle.connect(scope);
+        console.log("Connected the repository. Previous runner identities and stored assessments remain removed.");
+      }
+    } finally { await pool.end(); }
+    return;
+  }
   if (args[0] === "--usage") {
     if (args.length !== 1) throw new Error("Configure PERRY_INSTALLATION_ID and PERRY_REPOSITORY_ID, then run --usage without arguments.");
     const limit = dailyAssessmentLimit(process.env.PERRY_DAILY_ASSESSMENT_LIMIT);
@@ -44,7 +61,11 @@ async function main() {
   if (args[0] === "--issue-pairing" || args[0] === "--revoke-runner") {
     if (args.length !== 2 || !args[1]) throw new Error("Provide a destination file or runner ID.");
     const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    let lease: ServiceLease | undefined;
     try {
+      const lifecycle = new LifecycleStore(pool);
+      await lifecycle.init();
+      lease = await lifecycle.holdService(scope);
       const pairs = new PairingStore(pool);
       await pairs.init();
       if (args[0] === "--issue-pairing") {
@@ -55,7 +76,7 @@ async function main() {
         console.log(revoked ? "Revoked the runner." : "No active matching runner.");
         if (!revoked) process.exitCode = 1;
       }
-    } finally { await pool.end(); }
+    } finally { await lease?.close(); await pool.end(); }
     return;
   }
   if (args.length) {
@@ -65,11 +86,15 @@ async function main() {
       throw new Error("Configure PERRY_INSTALLATION_ID and PERRY_REPOSITORY_ID to match --retry INSTALLATION_ID REPOSITORY_ID ISSUE_NUMBER COMMENT_ID.");
     }
     const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    let lease: ServiceLease | undefined;
     try {
+      const lifecycle = new LifecycleStore(pool);
+      await lifecycle.init();
+      lease = await lifecycle.holdService({installationId: installation, repoId: repository});
       const retried = await new Store(pool).retryFailed(installation, repository, Number(number), comment!);
       console.log(retried ? "Queued the failed request." : "No matching failed request.");
       if (!retried) process.exitCode = 1;
-    } finally { await pool.end(); }
+    } finally { await lease?.close(); await pool.end(); }
     return;
   }
   const limit = dailyAssessmentLimit(process.env.PERRY_DAILY_ASSESSMENT_LIMIT);
@@ -84,80 +109,112 @@ async function main() {
   const check = approvedCheck(process.env.PERRY_TEST_PATH, process.env.PERRY_TEST_MODULE);
   const port = Number(process.env.PERRY_PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PERRY_PORT.");
-  const github = new GitHubGateway({
-    appId: required("PERRY_APP_ID"), botId: required("PERRY_BOT_ID"),
-    privateKey: await readFile(required("PERRY_APP_KEY_FILE"), "utf8"),
-  });
   const pool = new Pool({ connectionString: required("DATABASE_URL"), max: 6, connectionTimeoutMillis: 4000, statement_timeout: 5000 });
   pool.on("error", () => console.error("An idle database connection closed."));
-  const store = new Store(pool);
-  await store.init();
-  const usage = new UsageStore(pool);
-  if (limit !== undefined) await usage.init();
-  const pairs = new PairingStore(pool);
-  await pairs.init();
-  const runners = runnerHandler(pairs, scope);
-  const remote = new RemoteStore(pool);
-  await remote.init();
-  const jobs = remoteHandler(pairs,remote,github,scope);
-  const intake = webhookHandler(signingSecret, async (delivery, request) => {
-    if (request.installationId === installation && request.repoId === repository) await store.accept(delivery, request);
-  });
-  const server = createServer((req, res) => {
-    if (req.method === "GET" && req.url === "/health/live") { res.writeHead(200).end("ok"); return; }
-    if (req.method === "GET" && req.url === "/health/ready") {
-      void pool.query("SELECT 1").then(
-        () => res.writeHead(200).end("ready"),
-        () => res.writeHead(503).end("unavailable"),
-      );
-      return;
-    }
-    const handler = req.url?.startsWith("/runners/jobs/") ? jobs : req.url?.startsWith("/runners/") ? runners : intake;
-    void handler(req, res).catch(() => { if (!res.headersSent) res.writeHead(503, {"Cache-Control": "no-store"}); res.end(); });
-  });
-  server.headersTimeout = 10_000;
-  server.requestTimeout = 15_000;
-  await new Promise<void>((done, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", done); });
-  console.log("Perry control listening on 127.0.0.1:" + port);
-  let stopping = false;
-  const shutdown = new AbortController();
-  const stop = () => { stopping = true; shutdown.abort(); server.close(); };
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-  const maintenance = async () => {
-    while (!stopping) {
-      try { await store.pollOne(scope, watch => checkReview(watch, github)); }
-      catch { if (!stopping) console.error("Review freshness checking will retry."); }
-      await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
-    }
+  let lease: ServiceLease | undefined;
+  let stop = () => {};
+  const leaseLost = () => {
+    console.error("The repository service lease closed. Stopping Perry.");
+    process.exitCode = 1;
+    stop();
   };
-  const work = async () => {
-    while (!stopping) {
-      try {
-        const active = await store.workOne(async (request, job) => {
-          const currentJob = {...job, signal: AbortSignal.any([job.signal, shutdown.signal])};
-          return processMention(request, currentJob, github, async (r, refs, signal) => {
-            const denied = await assessmentAdmission(usage, r, refs, limit, signal);
-            if (denied) return denied;
-            if (execution === "remote") return awaitRemote(remote,r,refs,signal);
-            const token = await github.sourceToken(r, signal);
-            const repo = await prepareCache(cache, r, refs, token, signal);
-            return runLocal(repo, r, refs, signal, model, check);
-          });
-        }, scope);
-        if (!active) await sleep(500);
-      } catch {
-        console.error("The queue worker lost its connection. Retrying.");
-        await sleep(2000);
+  const pending = new Set<Promise<void>>();
+  try {
+    const lifecycle = new LifecycleStore(pool);
+    await lifecycle.init();
+    lease = await lifecycle.holdService(scope);
+    const github = new GitHubGateway({
+      appId: required("PERRY_APP_ID"), botId: required("PERRY_BOT_ID"),
+      privateKey: await readFile(required("PERRY_APP_KEY_FILE"), "utf8"),
+    });
+    const store = new Store(pool);
+    await store.init();
+    const usage = new UsageStore(pool);
+    if (limit !== undefined) await usage.init();
+    const pairs = new PairingStore(pool);
+    await pairs.init();
+    const runners = runnerHandler(pairs, scope);
+    const remote = new RemoteStore(pool);
+    await remote.init();
+    let stopping = false;
+    const shutdown = new AbortController();
+    const jobs = remoteHandler(pairs,remote,github,scope,shutdown.signal);
+    const intake = webhookHandler(signingSecret, async (delivery, request) => {
+      if (request.installationId === installation && request.repoId === repository) await store.accept(delivery, request);
+    });
+    const server = createServer((req, res) => {
+      if (shutdown.signal.aborted) { res.writeHead(503).end(); return; }
+      if (req.method === "GET" && req.url === "/health/live") { res.writeHead(200).end("ok"); return; }
+      if (req.method === "GET" && req.url === "/health/ready") {
+        void pool.query("SELECT 1").then(
+          () => res.writeHead(200).end("ready"),
+          () => res.writeHead(503).end("unavailable"),
+        );
+        return;
       }
-    }
-  };
-  try { await Promise.all([work(), work(), maintenance()]); }
-  finally { stop(); await pool.end(); }
+      const handler = req.url?.startsWith("/runners/jobs/") ? jobs : req.url?.startsWith("/runners/") ? runners : intake;
+      const task = handler(req, res).catch(() => { if (!res.headersSent) res.writeHead(503, {"Cache-Control": "no-store"}); res.end(); })
+        .finally(() => { pending.delete(task); });
+      pending.add(task);
+    });
+    server.headersTimeout = 10_000;
+    server.requestTimeout = 15_000;
+    stop = () => {
+      if (stopping) return;
+      stopping = true;
+      shutdown.abort();
+      server.close();
+      server.closeAllConnections();
+    };
+    lease.signal.addEventListener("abort", leaseLost, {once: true});
+    lease.signal.throwIfAborted();
+    await new Promise<void>((done, reject) => { server.once("error", reject); server.listen(port, "127.0.0.1", done); });
+    lease.signal.throwIfAborted();
+    console.log("Perry control listening on 127.0.0.1:" + port);
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+    const maintenance = async () => {
+      while (!stopping) {
+        try { await store.pollOne(scope, watch => checkReview({...watch, signal: AbortSignal.any([watch.signal, shutdown.signal])}, github)); }
+        catch { if (!stopping) console.error("Review freshness checking will retry."); }
+        await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
+      }
+    };
+    const work = async () => {
+      while (!stopping) {
+        try {
+          const active = await store.workOne(async (request, job) => {
+            const currentJob = {...job, signal: AbortSignal.any([job.signal, shutdown.signal])};
+            return processMention(request, currentJob, github, async (r, refs, signal) => {
+              const denied = await assessmentAdmission(usage, r, refs, limit, signal);
+              if (denied) return denied;
+              if (execution === "remote") return awaitRemote(remote,r,refs,signal);
+              const token = await github.sourceToken(r, signal);
+              const repo = await prepareCache(cache, r, refs, token, signal);
+              return runLocal(repo, r, refs, signal, model, check);
+            });
+          }, scope);
+          if (!active) await sleep(500);
+        } catch {
+          if (!stopping) {
+            console.error("The queue worker lost its connection. Retrying.");
+            await sleep(2000);
+          }
+        }
+      }
+    };
+    await Promise.all([work(), work(), maintenance()]);
+  } finally {
+    stop();
+    await Promise.allSettled(pending);
+    lease?.signal.removeEventListener("abort", leaseLost);
+    await lease?.close();
+    await pool.end();
+  }
 }
 
 main().catch(error => {
-  const message = error instanceof PairingFileError || error instanceof Error && error.message.startsWith("Configure PERRY_") ? error.message : "Perry control could not start. Check the database, App configuration and port.";
+  const message = error instanceof PairingFileError || error instanceof LifecycleError || error instanceof Error && error.message.startsWith("Configure PERRY_") ? error.message : "Perry control could not start. Check the database, App configuration and port.";
   console.error(message);
   process.exitCode = 1;
 });

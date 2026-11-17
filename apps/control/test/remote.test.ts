@@ -74,13 +74,14 @@ test("a scoped outbound runner completes a durable mention and returns its pair 
   assert.equal(await runRemoteOnce(id,cancel.signal,async job => {
     assessed++;
     assert.deepEqual(job.refs,refs);
-    assert.equal(job.request.commentId,request.commentId);
+    assert.equal(job.request.number,request.number);
     assert.equal(job.sourceToken,"synthetic-source-grant");
     return submitted;
   }),true);
   assert.equal(await publishing,true);
   assert.equal(assessed,1);
   assert.equal(published.length,3);
+  assert.ok(published.at(-1)!.includes(submitted.summary));
   assert.ok(published.at(-1)!.includes(refs.head));
   assert.ok(!published.join("").includes(id.token));
 
@@ -93,4 +94,51 @@ test("a scoped outbound runner completes a durable mention and returns its pair 
   authorised = true; revokeOnGrant = true;
   await remote.enqueue({...request,commentId:"21"},refs);
   await assert.rejects(runRemoteOnce(id,cancel.signal,async()=>assert.fail("revoked runner received a source token")));
+});
+
+test("service shutdown cancels an in-flight source grant and fences later remote requests", {skip: !connectionString, timeout: 10000}, async t => {
+  const schema = "perry_remote_shutdown_" + randomUUID().replaceAll("-", "");
+  const admin = new Pool({connectionString});
+  await admin.query("CREATE SCHEMA " + schema);
+  const pool = new Pool({connectionString, options: "-c search_path=" + schema});
+  t.after(async () => {
+    await pool.end();
+    try { await admin.query("DROP SCHEMA IF EXISTS " + schema + " CASCADE"); }
+    finally { await admin.end(); }
+  });
+  const scope = {installationId: "7201", repoId: "7202"};
+  const pairs = new PairingStore(pool);
+  const remote = new RemoteStore(pool);
+  await pairs.init();
+  await remote.init();
+  const {code} = await pairs.issue(scope);
+  const runner = (await pairs.pair(scope, code))!;
+  await remote.enqueue({...request, ...scope}, refs);
+  const shutdown = new AbortController();
+  const entered = Promise.withResolvers<void>();
+  let grantSignal: AbortSignal | undefined;
+  const handler = remoteHandler(pairs, remote, {
+    async authorize() { return true; },
+    async refs() { return refs; },
+    async sourceToken(_request, signal) {
+      assert.ok(signal);
+      grantSignal = signal;
+      entered.resolve();
+      await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once: true}));
+      return "unreachable-fixture";
+    },
+  }, scope, shutdown.signal);
+  const server = createServer((req, res) => void handler(req, res).catch(() => res.writeHead(503).end()));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const endpoint = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/runners/jobs/claim";
+  const post = () => fetch(endpoint, {method: "POST", headers: {authorization: "Bearer " + runner.token, "content-type": "application/json"}, body: "{}"});
+  const claiming = post();
+  await entered.promise;
+  shutdown.abort(new Error("Service stopped"));
+  const response = await claiming;
+  assert.equal(response.status, 503);
+  assert.equal(grantSignal!.aborted, true);
+  assert.equal(await response.text(), "");
+  assert.equal((await post()).status, 503);
 });
