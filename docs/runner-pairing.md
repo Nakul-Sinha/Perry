@@ -58,3 +58,5 @@ pnpm dev:control --revoke-runner RUNNER_UUID
 ```
 
 Revocation applies only within the configured installation and repository. Subsequent status checks reject the identity. The operator can then remove the private identity file from the runner.
+
+To disconnect the entire repository, stop its control processes and use the [operator disconnect flow](github-control.md#disconnect-and-remove-scoped-control-data). It removes all scoped runner identities and enrollment codes. Reconnecting requires new pairing; remove the old private identity file and owned cache separately after verifying their exact locations.

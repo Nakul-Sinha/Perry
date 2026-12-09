@@ -104,3 +104,9 @@ Tests simulate the installed executable and provider result protocol. Windows ch
 - Complete provider accounting and cost controls beyond daily admission counts.
 - Evaluate domain review procedures, new-file/deletion evidence and real held-out changes; synthetic tests do not establish frontier-agent review quality.
 - Complete live account/App acceptance in issues #5, #6 and #7, and human holdout adjudication in issue #13 before shadow beta.
+
+### Handoff from operator disconnect
+
+The control command can disconnect the configured repository after all control processes and active scoped operations stop. It removes scoped database results, requests, slots, watches, jobs, enrollment and usage state, then retains a disconnected marker. Explicit reconnect restores no deleted identity or result. Source caches, published comments, backups and legacy unmapped delivery receipts require the separate cleanup described in the operator guide.
+
+Independent real PostgreSQL fixtures passed for transaction rollback, cross-scope isolation, concurrent admission/pairing, two service processes, lost service leases, worker fences and aborted source requests. Automated uninstall and retention remain separate tasks in the V1 execution plan. Owner staging/deployment checks are collected in issue #21.
