@@ -60,6 +60,8 @@ Use a trusted local repository root with complete history. The preview reads up 
 
 Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic comparisons. The [baseline guide](docs/static-baseline.md) explains the labels and how to inspect individual misses.
 
+Package summaries describe dependency additions, removals and numeric version changes. Custom URLs and local dependency locations are withheld from those summaries.
+
 The [agent workflow](docs/agent-workflow.md) tracks implementation order, test evidence, and the next handoff.
 
 ### GitHub control pilot

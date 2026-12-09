@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -38,4 +41,28 @@ test("invalid arguments explain the CLI and exit with a usage error", () => {
   const proc = spawnSync(process.execPath, [cli, "review", "--repo", "."], { encoding: "utf8" });
   assert.equal(proc.status, 2);
   assert.match(proc.stderr, /--base.*--head/);
+});
+
+test("public review summarizes pinned package versions while ignoring a dirty working tree", t => {
+  const parent = resolve(tmpdir());
+  const repo = mkdtempSync(join(parent, "perry-package-summary-"));
+  t.after(() => { assert.equal(dirname(repo), parent); rmSync(repo, {recursive: true, force: true}); });
+  const env = {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1"};
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], {env, encoding: "utf8", windowsHide: true}).trim();
+  git("init", "--template=", "-q", "-b", "main");
+  git("config", "user.name", "Perry Fixture");
+  git("config", "user.email", "fixture@example.invalid");
+  const manifest = (version: string) => writeFileSync(join(repo, "package.json"), JSON.stringify({dependencies: {acorn: version}}));
+  manifest("8.0.0"); git("add", "."); git("commit", "-qm", "initialize package manifest");
+  const base = git("rev-parse", "HEAD");
+  manifest("9.0.0"); git("add", "."); git("commit", "-qm", "upgrade runtime dependency");
+  const head = git("rev-parse", "HEAD");
+  manifest("10.0.0");
+  const run = spawnSync(process.execPath, [cli, "review", "--repo", repo, "--base", base, "--head", head, "--json"], {encoding: "utf8", env, windowsHide: true});
+  assert.equal(run.status, 0, run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.match(report.summary, /dependencies acorn from 8\.0\.0 to 9\.0\.0/);
+  assert.doesNotMatch(report.summary, /10\.0\.0/);
+  assert.match(report.findings, /No verified bugs found/);
+  assert.ok(report.summary.includes(head));
 });

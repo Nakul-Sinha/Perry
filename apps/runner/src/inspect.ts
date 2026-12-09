@@ -1,4 +1,5 @@
 import type { BlobRead, Finding, Inspection, Snapshot } from "./contracts.ts";
+import { containsSensitiveText } from "./model-context.ts";
 
 // Bound the work per review before admitting more manifests or script checks.
 const manifestBudget = 32;
@@ -15,7 +16,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 type Manifest =
-  | { kind: "valid"; scripts: Record<string, unknown> }
+  | { kind: "valid"; scripts: Record<string, unknown>; data: Record<string, unknown> }
   | { kind: "invalid"; line: number | null }
   | { kind: "unavailable"; reason: string };
 
@@ -36,7 +37,7 @@ function parseManifest(blob: BlobRead): Manifest {
   if (!record(value) || (Object.hasOwn(value, "scripts") && !record(value.scripts))) {
     return { kind: "unavailable", reason: "Unsupported package manifest or scripts object." };
   }
-  return { kind: "valid", scripts: record(value.scripts) ? value.scripts : {} };
+  return { kind: "valid", scripts: record(value.scripts) ? value.scripts : {}, data: value };
 }
 
 // JSON.parse validated the input. Record the effective (last) key location,
@@ -116,6 +117,34 @@ function describeScripts(path: string, before: Record<string, unknown>, after: R
 
 const verbs = { added: "Added", modified: "Modified", deleted: "Deleted", type_changed: "Changed file type for" };
 
+function describeDependencies(path: string, before: Record<string, unknown>, after: Record<string, unknown>): string | undefined {
+  const changes: string[] = [];
+  const groups = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+  // Custom URLs, local paths and arbitrary tags can contain private material.
+  // Only ordinary numeric versions are reproduced in the public summary.
+  const spec = (value: unknown) => typeof value === "string"
+    && /^[~^]?v?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?$/.test(value) && value.length <= 60 ? value : "a custom specifier";
+  for (const group of groups) {
+    const old = before[group] === undefined ? {} : before[group];
+    const current = after[group] === undefined ? {} : after[group];
+    if (!record(old) || !record(current)) continue;
+    for (const name of [...new Set([...Object.keys(old), ...Object.keys(current)])].sort()) {
+      if (name.length > 128 || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)
+        || containsSensitiveText(name) || old[name] === current[name]) continue;
+      if ((Object.hasOwn(old, name) && typeof old[name] !== "string") || (Object.hasOwn(current, name) && typeof current[name] !== "string")) continue;
+      const label = group + " " + name;
+      if (!Object.hasOwn(old, name)) changes.push("added " + label + " at " + spec(current[name]));
+      else if (!Object.hasOwn(current, name)) changes.push("removed " + label);
+      else if (spec(old[name]) === "a custom specifier" && spec(current[name]) === "a custom specifier") changes.push("changed " + label + " specifier");
+      else changes.push("changed " + label + " from " + spec(old[name]) + " to " + spec(current[name]));
+    }
+  }
+  if (!changes.length) return;
+  const selected = changes.slice(0, 3);
+  if (changes.length > selected.length) selected.push((changes.length - selected.length) + " additional dependency changes");
+  return "Changed package requirements in " + path + " (" + selected.join("; ") + ").";
+}
+
 async function hasCustomNpmConfig(
   snapshot: Snapshot, path: string, cache: Map<string, boolean>,
 ): Promise<boolean> {
@@ -158,7 +187,7 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
     } else {
       const headBlob = await snapshot.read("head", path);
       const head = parseManifest(headBlob);
-      const base = status === "added" && !previousPath ? { kind: "valid", scripts: {} } as const
+      const base = status === "added" && !previousPath ? { kind: "valid", scripts: {}, data: {} } as const
         : parseManifest(await snapshot.read("merge_base", previousPath ?? path));
       if (head.kind === "unavailable") {
         gap = head.reason;
@@ -186,7 +215,9 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
         } else {
           result.findings.push(...candidates);
         }
-        if (status === "modified") summary = describeScripts(path, base.scripts, head.scripts) ?? summary;
+        const details = [status === "modified" ? describeScripts(path, base.scripts, head.scripts) : undefined,
+          describeDependencies(path, base.data, head.data)].filter(Boolean);
+        if (details.length) summary = details.join(" ");
       }
     }
     result.coverage.push({ path, disposition: gap ? "incomplete" : "checked", reason: gap ?? "Checked JSON syntax and direct npm script delegation." });
