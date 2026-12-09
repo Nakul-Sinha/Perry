@@ -48,6 +48,8 @@ for(const mode of ["bug","clean","copy"] as const) {
       assert.doesNotMatch(report.findings,/Added empty-cart API throws/);
     } else {
       assert.match(report.summary,/HOLD \| 0\/10/);
+      assert.match(report.summary,/Copied original-cart\.ts to cart\.ts/);
+      assert.doesNotMatch(report.summary,/Moved original-cart\.ts/);
       assert.match(report.findings,/No changed head file has matching merge-base source or verified added-file absence/);
       assert.doesNotMatch(report.findings,/Added empty-cart API throws/);
       assert.equal(git("show",head+":original-cart.ts"),source.trim());
