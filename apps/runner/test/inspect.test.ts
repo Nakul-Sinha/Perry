@@ -193,3 +193,36 @@ test("budgeted files and scripts stay in coverage, even when the summary is cond
   const skipped = await inspect(snapshot(blob("{}"), blob(manifest(manyScripts))));
   assert.equal(skipped.coverage[0]?.disposition, "incomplete");
 });
+
+test("package summaries describe exact dependency changes without treating them as bugs", async () => {
+  const before = {dependencies: {framework: "^1.2.3", removed: "2.0.0"}, devDependencies: {types: "1.0.0"}};
+  const after = {dependencies: {framework: "^2.0.0", "@scope/new": "3.0.0"}, devDependencies: {types: "1.0.0"}};
+  const result = await inspect(snapshot(blob(JSON.stringify(before)), blob(JSON.stringify(after))));
+  const summary = result.changes.join(" ");
+  assert.match(summary, /changed dependencies framework from \^1\.2\.3 to \^2\.0\.0/);
+  assert.match(summary, /added dependencies @scope\/new at 3\.0\.0/);
+  assert.match(summary, /removed dependencies removed/);
+  assert.doesNotMatch(summary, /devDependencies/);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.coverage[0]!.reason, "Checked JSON syntax and direct npm script delegation.");
+});
+
+test("package summaries bound details, cover all groups and withhold custom locations", async () => {
+  const before = {scripts: {test: "node old.mjs"}, devDependencies: {dev: "1.0.0"},
+    peerDependencies: {peer: "1.0.0"}, optionalDependencies: {optional: "1.0.0"}};
+  const after = {scripts: {test: "node new.mjs"}, dependencies: {added: "1.0.0"}, devDependencies: {dev: "2.0.0"},
+    peerDependencies: {peer: "2.0.0"}, optionalDependencies: {optional: "2.0.0"}};
+  const summary = (await inspect(snapshot(blob(JSON.stringify(before)), blob(JSON.stringify(after))))).changes.join(" ");
+  assert.match(summary, /Changed npm scripts/);
+  assert.match(summary, /devDependencies dev from 1\.0\.0 to 2\.0\.0/);
+  assert.match(summary, /peerDependencies peer from 1\.0\.0 to 2\.0\.0/);
+  assert.match(summary, /1 additional dependency changes/);
+
+  const privateName = "ghp_" + "a".repeat(30);
+  const custom = {dependencies: {url: "https://fixture.invalid/private/path", local: "file:/private/location", [privateName]: "1.0.0"}};
+  const withheld = (await inspect(snapshot({kind: "missing"}, blob(JSON.stringify(custom)), "added"))).changes.join(" ");
+  assert.match(withheld, /a custom specifier/);
+  assert.doesNotMatch(withheld, /fixture\.invalid|private\/|ghp_/);
+  const moved = snapshot(blob(JSON.stringify(custom)), blob(JSON.stringify(custom)), "added", "old/package.json");
+  assert.equal((await inspect(moved)).changes[0], "Moved old/package.json to apps/web/package.json.");
+});
