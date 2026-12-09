@@ -1,0 +1,110 @@
+# Perry V1 execution plan
+
+Updated 9 December 2026. This is the executable backlog for completing the V1 specification, starting from main commit `a4408a4`. The [product specification](project%20idea.md) defines the outcome, the [implementation plan](plan.md) supplies the design, and the [agent workflow](agent-workflow.md) governs ownership, review and integration. This document tracks remaining work rather than redefining V1.
+
+## Outcome and completion rules
+
+A repository maintainer can install Perry, connect a local runner and an eligible model connection, request `@Perry review`, receive the two managed comments, ask a cited question, inspect complete findings, recover interrupted work and disconnect with documented deletion behavior. Every review carries an integer 0 to 10, a commit-bound recommendation, coverage and supported evidence. PR contents cannot change host authority, billing or approved policy.
+
+Implementation complete and release accepted are different states. A task is implemented only after its public entry point, counterexample, clean control and recovery cases pass on the integrated branch. Live account, private installation, human quality adjudication and deployment checks are recorded separately. Passing simulated provider tests does not close those checks. No claim of frontier-agent review accuracy or competitor parity precedes a measured evaluation.
+
+Preserve the V1 exclusions: no automatic fixes, approval or merge, slash commands, continuous source reviews after each push, collaboration dashboard, cross-repository reasoning, GitLab/Bitbucket or managed hostile-code fleet.
+
+## Starting checkpoint
+
+Already merged: signed GitHub mentions and requester authorization, two comment slots and independent Q&A replies, PostgreSQL recovery, pinned source/cache, static Node checks, investigator/verifier API adapters, bounded related source and approved plans, rootless single-module runtime checks, outbound paired runners, stale-result invalidation, CI metadata revisions, daily admission limits, and a version-gated native Claude pilot.
+
+These are development capabilities. Context remains heuristic and bounded, native/provider calls are not live-qualified, readiness cannot positively recommend MERGE, and full reports, setup pages, retention and release evaluation remain open.
+
+| Existing work | Saved state | Next integration check |
+| --- | --- | --- |
+| Package dependency summaries | Commit `3c59204` on `codex/summarize-package-updates` | Recheck pinned-version output and withholding of custom locations, audit and merge. |
+| Operator disconnect and deletion | Commit `b5b5fc7` in `work/perry-disconnect` | Finish independent PostgreSQL audit, integrate current main, document boundaries and merge. |
+| Added-source verification | Uncommitted recovery work in `work/perry-added-evidence` | Finish host-verified absence and copy metadata, public CLI regressions, fresh audit and merge. |
+
+Do not discard or silently reimplement these branches. Confirm their diffs and retain useful tests. Interrupted work is not treated as finished.
+
+## Execution loop
+
+1. Select the earliest ready task below. Record its input/output contract, owned paths, dependencies, assumptions and observable exit check. Keep tracking labels out of commits and PR descriptions.
+2. Fetch main, preserve existing work and use a `codex/` branch or isolated worktree. Only delegate independent modules with agreed ownership. The integrator owns shared entry points, manifests, lockfile, CI and documentation unless explicitly handed over.
+3. Implement through the real command, HTTP route or worker. Reproduce a failure and a matching clean case. Use real temporary Git, PostgreSQL and isolated processes where those boundaries matter. Keep live model spending and production accounts out of ordinary fixtures.
+4. Ask a fresh reviewer to disprove the result. Resolve confirmed defects, run relevant checks, frozen install, typecheck and build, then open one focused PR. Wait for required CI, inspect the final diff and merge when clear.
+5. Update the task ledger and handoff with the merged commit/PR, actual commands/results, simulated dependencies and remaining gaps. Start the next ready task without waiting on unrelated human acceptance.
+6. If work is interrupted, save reviewable changes on the assigned branch and record the exact next operation here. A later run reads this checkpoint before doing anything. Do not claim work or automatic resumption occurred while execution was unavailable.
+
+Retain the existing Node 24/pnpm workspace, official GitHub integration, application-owned PostgreSQL queue and Node test runner while they meet the required behavior. Do not migrate frameworks, queue libraries or test runners just to match an earlier proposed library table. Introduce a runtime schema, parser or UI dependency only for a concrete boundary and verify its current primary documentation before pinning it.
+
+## Ordered work ledger
+
+Status starts as pending unless a row explicitly says active. Estimates are deliberately omitted until the recovered branches and acceptance gaps are verified.
+
+| Work | State | Depends on | Delivered behavior and evidence |
+| --- | --- | --- | --- |
+| Integrate saved work | Active | Existing main | Scoped disconnect/reconnect, accurate dependency summaries, proved additions, correct copy labels; public CLI and real database tests, independent audit, green merged PRs. |
+| Structured assessment and reports | Pending | Saved work | Persist a versioned assessment with per-file coverage, accepted findings, source spans, suggested-fix status and provenance. Readiness uses facts rather than parsing Markdown. Round-trip fixtures preserve every finding and numeric failed/partial states. |
+| Approved repository policy | Pending | Assessment contract | Read bounded versioned `.perry.yml` from the trusted base/default commit; validate planning paths, profile, test selectors and lower budgets. PR policy edits are proposed changes. Invalid policy gives an explicit gap and cannot grant network, tools or billing authority. |
+| TypeScript context and history | Pending | Policy and source contract | Resolve initial-stack imports, aliases, symbols, references and related tests with a bounded compiler-backed index; add bounded pre-change history. Preserve exact search fallbacks, byte/time limits, sensitive exclusions and full changed-file accounting. Cross-file, alias, plan and missing-context controls run through review and Q&A. |
+| Investigation quality and summaries | Pending | Assessment and context | Support added, modified, renamed and deleted behavior without invented baselines; ground concise technical summaries; retain reachability, counterevidence, severity and duplicate-root-cause checks. Verify targeted repairs when safely executable, otherwise label suggestions untested. Mixed-stack limits remain visible. |
+| Repository execution profile | Pending | Policy and assessment | Extend owner-approved Node/TypeScript checks beyond one dependency with fresh base/head environments, lockfile-keyed clean preparation, bounded dependencies, no lifecycle-script authority, private fixture services and cleanup. Add initial API/browser counterexamples where required by the supported web profile. Base failure, flakiness, timeout and unavailable infrastructure do not prove a regression. |
+| Owner authentication and setup | Pending | Operator lifecycle and policy | Minimal server-rendered setup/status pages, GitHub sign-in, installation ownership and selected repository checks, secure session/state/CSRF handling, runner pairing and capability diagnostics. Read-only setup status distinguishes unavailable, partial and ready. Tests reject forged callbacks, revoked access and cross-scope actions. |
+| Protected reports and overflow | Pending | Assessment and owner access | Store complete redacted assessment/evidence in private control storage, authorize every read using current repository access, and publish a bounded finding index with a protected full-report link on overflow. Offline runners do not remove report availability. Missing access never leaves a positive complete-looking report. |
+| Retention and access lifecycle | Pending | Lifecycle, reports and owner access | Signed uninstall/repository-removal handling fences work and revokes identities; bounded restart-safe cleanup expires results/evidence and mapped receipts after the documented period while preserving active or uncertain writes. Bound source/index caches and protect objects needed by active reviews. Test isolation, interrupted purge and restored-access behavior. |
+| Complete merge prerequisites | Pending | Structured assessment and GitHub access | Observe effective required check refs, classic protection and applicable rules/approvals/draft/queue state with explicit authorization limits. Keep unknown prerequisites HOLD; allow MERGE only from a fresh adequately covered assessment with all applicable prerequisites established. Same-SHA updates never rerun source inference. |
+| Backend capability and usage | Pending | Structured assessment | Recheck eligible API and native CLI protocols against current official sources, pin tested versions/models, verify cancellation, errors, output limits and actual route/model reporting. Implement a Codex connection only with a verified startup/tool boundary. Unsupported routes stay visibly unavailable with an issue, without hidden downgrade or token extraction. |
+| Spend and operating controls | Pending | Backend usage and job contract | Persist actual provider token counts where reported, partial/unavailable accounting otherwise, per-run/monthly/concurrency reservations, hard deadlines and explicit owner price snapshots for currency limits. Account separately for failed attempts and publication-only retries. Add redacted health, queue age, failures and recovery diagnostics. No guessed subscription dollar totals. |
+| Domain procedures and evaluation | Pending | Stable reviewer/profile | Version trusted review procedures for the supported frontend/backend stack and scoped security/DevOps/ML cases. Keep external procedures reviewed and licensed, with no runtime authority. Build a frozen snapshot dataset and evaluation harness, strong full-repo and diff-only baselines, fix-validity labels and ablations. Human adjudication remains an acceptance issue. |
+| Release packaging and shadow beta | Pending | Engineering checks above | Repeatable clean-checkout installation, compatible migrations/protocol versions, setup/review/question/recovery/disconnect smoke test, support/rollback/deletion runbooks and a shadow-mode release report. Human deployment and quality checks gate enabling the opt-in beta. |
+
+The intended feature coverage is F01 onboarding through owner access and setup; F02 connections through backend capability; F03/F06 maintained execution through the repository profile and cache retention; F04/F05 context and investigation; F07/F08 reports and scoring; F09 merge prerequisites; F10 Q&A through the same authorized source/report contracts; F11 freshness through existing revision fences and new lifecycle hooks; F12 recovery/privacy through lifecycle, budgets and protected reports. Every ledger row must retain the existing two-comment and Q&A invariants.
+
+## Work boundaries and implementation notes
+
+### Assessment, evidence and source
+
+Keep an immutable assessment separate from mutable GitHub readiness and publication receipts. Migrate old stored results conservatively; an older text-only result cannot acquire a fabricated completed coverage state. Validate source existence, refs, line ranges, ownership and unique root causes outside the model. Added-file absence requires an actual pinned Git read; unavailable or omitted source is not absence. Renames and exact copies retain origin metadata. Deleted code requires an independently grounded affected execution path, not a head citation invented for a missing file.
+
+Use the installed TypeScript compiler as a bounded read-only analysis tool, without executing repository configuration or plugins. Index identity includes commit and parser/profile version. Read history only at approved reachable commits, bound its size and depth, and exclude later fixes, PR comments and evaluation labels from reviewer input. Never advertise a whole-repository guarantee based on a bounded payload.
+
+### Execution and preparation
+
+Keep source acquisition, model account access, execution and publication in separate authority domains. Owner-approved commands become fixed argv/profile definitions; comments and untrusted config never become host shell commands. Dependency preparation is separate from test execution, has an explicit destination/network policy and excludes provider/App credentials. A changed lockfile invalidates the preparation identity. PR-produced artifacts never become trusted shared dependency layers. Public-fork runtime execution remains unavailable until its stronger boundary is verified.
+
+### Access, reports and deletion
+
+Use GitHub's supported user/App flows rather than trusting callback query parameters or an installation ID. Recheck installation/repository authority for owner actions, downloads and publication. Report IDs and pairing links are not authorization. Render source/model text as data, avoid loading repository HTML, and prevent browser credentials or provider connections from entering test environments.
+
+Start with the specified 30-day beta result/evidence retention and clearly documented local-cache limits; owners may choose a supported shorter period. Operator disconnect is implemented separately from automated uninstall. Disclose what is deleted immediately, what is retained for active recovery, and what external comments, issued upstream grants, backups and provider retention require. Implement and test backup-expiry behavior before claiming complete deletion.
+
+### Connection and cost boundaries
+
+Keep BYOK and native CLI modes explicit and mutually exclusive. Native login stays with the unmodified CLI and the user's eligible account. Do not copy authentication caches or pool allowances. Native host-managed policy remains an explicit trust boundary. Missing provider model IDs, unsupported CLI versions and unknown usage stop or limit that route visibly; they never trigger a billing fallback.
+
+Ordinary engineering uses synthetic access values and simulated provider/GitHub responses. Any real credential task follows the user's secret-safety rules and runtime references. Do not retrieve real secret values into context. Live paid calls, deployment account selection and private installation acceptance belong in the owner checklist with concrete commands and expected evidence prepared first.
+
+## Human acceptance queue
+
+Human input is collected for the end of independent engineering, not used to stop unrelated work. Reuse existing issues rather than opening duplicate blockers. Each issue must explain the needed access or judgment, provide a reproducible script/runbook, show expected observations and leave unchecked items until the observation exists. Never request actual secrets in issue text.
+
+| Acceptance | Existing issue or new checklist | Independent preparation |
+| --- | --- | --- |
+| Selected Anthropic model and secret reference | [#5](https://github.com/Nakul-Sinha/Perry/issues/5) | Fixture runner, bounded invocation, expected bug/clean controls, redacted result template. |
+| Private GitHub App/repository installation | [#6](https://github.com/Nakul-Sinha/Perry/issues/6) | Least-permission manifest/setup guide, signed delivery, review/Q&A/recovery and access-loss script. |
+| Other API/native accounts and eligible CLI routes | [#7](https://github.com/Nakul-Sinha/Perry/issues/7) | Capability/version matrix, simulated fixtures, native startup/cancellation probes and explicit unavailable reasons. |
+| Frozen holdout labels and quality acceptance | [#13](https://github.com/Nakul-Sinha/Perry/issues/13) | Import/label schema, leakage checks, adjudication worksheet, baseline and metric reports. |
+| Deployment, backup recovery and release operation | [#21](https://github.com/Nakul-Sinha/Perry/issues/21) | Concrete deployment/runbooks, retention settings, TLS/storage prerequisites, restore/deletion exercise and rollback evidence. |
+
+The owner release checklist is open in issue #21. Add newly discovered human requirements to that issue or the relevant existing issue as they arise. Technical work, incomplete tests and ordinary implementation choices stay in this ledger rather than being misclassified as user blockers.
+
+## Verification and release gates
+
+- Product correctness: frozen install, strict application typecheck, build, meaningful deterministic tests, real PostgreSQL integration and actual Linux process/sandbox checks. Browser flows have interaction/access tests once introduced. Record platform skips explicitly.
+- Operational cases: duplicate delivery, edited/deleted request, denied requester, generation/ref movement, lost write receipt, restart, offline/revoked runner, quota/rate limit, account expiry, oversized output, retained full findings, uninstall and interrupted deletion.
+- Security cases: cross-installation lookup, unauthorized reports, CSRF/replay, poisoned instructions/config, hostile CLI startup, dependency scripts, source traversal/symlinks, leaked source/account values and cancellation cleanup.
+- Quality: prepare at least 200 frozen PR snapshots with the planned material-bug and clean counts, or narrow the release claim with documented justification. Keep labels and future fixes separate. Measure posted-finding precision, material and high/critical recall, clean false blocks, technical-summary accuracy, repair validity, latency and cost with counts and uncertainty.
+- Proposed beta thresholds remain those in plan section 17: at least 90% posted precision, 70% material recall, 80% high/critical recall, at most 10% clean false blocking and no fabricated technical changes in the adjudicated summary sample. Do not lower them silently to make a release appear complete.
+- Release: all independent engineering rows implemented and integrated; live acceptance checked by the authorized owner; declared profile passes quality and operational gates; supported connections, deployment, rollback and deletion behavior documented. Open human issues are shown in the release report, not described as passed.
+
+## Current handoff
+
+The persistent completion goal is active. First finish the saved-work integration batch. The disconnect branch needs final audit and current-main integration; package summaries have a saved commit and need a recheck/PR; added-source verification is being recovered with dedicated ownership. Then implement structured assessments and approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.
