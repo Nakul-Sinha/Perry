@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { Revision, Snapshot } from "./contracts.ts";
-import type { ContextFile } from "./model-review.ts";
+import { verifyAddedSources, type ContextFile } from "./model-review.ts";
 
 const code = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
 const plan = /^(?:docs\/(?:plans?\/|adr\/)[^/]+|docs\/(?:plan|project idea)|(?:plan|project idea))\.md$/i;
@@ -143,5 +143,13 @@ export async function collectContext(snapshot: Snapshot) {
   }
   limitations.add("Model context is limited to 24 files and 48 KiB, including six changed paths, four base plans and three local relationship hops.");
   limitations.add("Symbol and import selection is heuristic; module aliases, dynamic imports, dynamic dispatch and recent Git history are not resolved.");
-  return { files, limitations: [...limitations] };
+  const additions = await verifyAddedSources(snapshot, files);
+  for (const gap of additions.limitations) limitations.add(gap);
+  if (snapshot.changes.some(change => change.status === "added")) {
+    limitations.add("Exact copies and detected renames are not verified additions. Modified copies and moved logic still require independent introduction evidence.");
+  }
+  if (snapshot.changes.some(change => change.status === "deleted")) {
+    limitations.add("Model findings for deleted source are not supported by the current head-citation contract.");
+  }
+  return { files, limitations: [...limitations], addedProof: additions.proof };
 }

@@ -68,6 +68,32 @@ test("renames have independently readable old and new paths", async t => {
   assert.deepEqual(await snapshot.read("head", "new name"), { kind: "text", text: "at fork\n" });
 });
 
+test("exact copies retain their source identity without deleting the original", async t => {
+  const {dir,put,git,commit,fork}=repository(t);
+  put("copied name","at fork\n");
+  git("add",".");
+  const snapshot=await openSnapshot(dir,fork,commit("copy existing source"));
+  assert.deepEqual(snapshot.changes,[{path:"copied name",status:"added",previousPath:"name with spaces",copied:true}]);
+  assert.deepEqual(await snapshot.read("head","name with spaces"),{kind:"text",text:"at fork\n"});
+  assert.deepEqual(await snapshot.read("merge_base","copied name"),{kind:"missing"});
+});
+
+test("the exact-copy pass preserves the existing partial-rename threshold",async t=>{
+  const {dir,put,git,commit,fork}=repository(t);
+  put("name with spaces",Array.from({length:20},(_,i)=>"Original source line "+i+".\n").join(""));
+  git("add",".");
+  const base=commit("expand source fixture");
+  git("mv","name with spaces","renamed source");
+  put("renamed source",Array.from({length:20},(_,i)=>i<15?"Original source line "+i+".\n":"Changed source line "+i+".\n").join(""));
+  put("another source","A separate new implementation.\n");
+  git("add",".");
+  const snapshot=await openSnapshot(dir,base,commit("rename partial source"));
+  assert.ok(snapshot.changes.some(change=>change.path==="renamed source"&&change.previousPath==="name with spaces"));
+  assert.ok(snapshot.changes.some(change=>change.path==="another source"&&change.status==="added"&&!change.previousPath));
+  assert.ok(snapshot.changes.some(change=>change.path==="name with spaces"&&change.status==="deleted"));
+  assert.notEqual(base,fork);
+});
+
 test("only regular bounded UTF-8 text is returned", async t => {
   const { dir, put, git, fork, commit } = repository(t);
   put("binary", Buffer.from([0x41, 0, 0x42]));

@@ -8,7 +8,7 @@ export interface Snapshot {
   base: string;
   head: string;
   merge_base: string;
-  changes: { path: string; previousPath?: string; status: "added" | "modified" | "deleted" | "type_changed" }[];
+  changes: { path: string; previousPath?: string; copied?: true; status: "added" | "modified" | "deleted" | "type_changed" }[];
   read(ref: Revision, path: string): Promise<BlobRead>;
   listPaths?(ref: Revision): Promise<string[]>;
 }
