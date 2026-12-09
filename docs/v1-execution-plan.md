@@ -18,9 +18,9 @@ These are development capabilities. Context remains heuristic and bounded, nativ
 
 | Existing work | Saved state | Next integration check |
 | --- | --- | --- |
-| Package dependency summaries | Commit `3c59204` on `codex/summarize-package-updates` | Recheck pinned-version output and withholding of custom locations, audit and merge. |
-| Operator disconnect and deletion | Commit `b5b5fc7` in `work/perry-disconnect` | Finish independent PostgreSQL audit, integrate current main, document boundaries and merge. |
-| Added-source verification | Uncommitted recovery work in `work/perry-added-evidence` | Finish host-verified absence and copy metadata, public CLI regressions, fresh audit and merge. |
+| Package dependency summaries | Merged in [#23](https://github.com/Nakul-Sinha/Perry/pull/23) | 23 focused tests and required CI passed, including pinned-version output and withholding of custom locations. |
+| Operator disconnect and deletion | Commit `b5b5fc7` integrated on the current branch | Independent PostgreSQL audit passed 12 tests; integrated control suite passed 107 with one platform skip. Finish documentation and required CI before merge. |
+| Added-source verification | Commit `4b7a2d6` in `work/perry-added-evidence` | Fresh audit passed 44 focused tests. Integrate the copy label, current main and documentation, then verify required CI. |
 
 Do not discard or silently reimplement these branches. Confirm their diffs and retain useful tests. Interrupted work is not treated as finished.
 
@@ -66,6 +66,8 @@ Keep an immutable assessment separate from mutable GitHub readiness and publicat
 
 Use the installed TypeScript compiler as a bounded read-only analysis tool, without executing repository configuration or plugins. Index identity includes commit and parser/profile version. Read history only at approved reachable commits, bound its size and depth, and exclude later fixes, PR comments and evaluation labels from reviewer input. Never advertise a whole-repository guarantee based on a bounded payload.
 
+The installed TypeScript 7 package exposes analysis APIs separately from older compiler entry points. Verify its local exports and current primary documentation before selecting the context implementation; do not assume a previous compiler API remains available.
+
 ### Execution and preparation
 
 Keep source acquisition, model account access, execution and publication in separate authority domains. Owner-approved commands become fixed argv/profile definitions; comments and untrusted config never become host shell commands. Dependency preparation is separate from test execution, has an explicit destination/network policy and excludes provider/App credentials. A changed lockfile invalidates the preparation identity. PR-produced artifacts never become trusted shared dependency layers. Public-fork runtime execution remains unavailable until its stronger boundary is verified.
@@ -107,4 +109,4 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
-The persistent completion goal is active. First finish the saved-work integration batch. The disconnect branch needs final audit and current-main integration; package summaries have a saved commit and need a recheck/PR; added-source verification is being recovered with dedicated ownership. Then implement structured assessments and approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.
+The persistent completion goal is active. Package summaries are merged. Operator disconnect is audited and integrated for final documentation/CI; added-source verification is audited and awaiting parent integration. Finish this batch, then implement structured assessments and approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.

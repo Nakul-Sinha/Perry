@@ -1,6 +1,6 @@
 # GitHub control pilot
 
-The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the existing local review and question commands. It is not the complete installation, runner-pairing, or readiness service described in the implementation plan.
+The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Setup pages, protected full reports and complete merge-prerequisite evaluation remain in the execution plan.
 
 Automated tests simulate GitHub responses. Live private-installation acceptance is still tracked in [#6](https://github.com/Nakul-Sinha/Perry/issues/6); live Anthropic acceptance is separate in [#5](https://github.com/Nakul-Sinha/Perry/issues/5). Do not treat either as verified by the other.
 
@@ -140,6 +140,30 @@ Oversized results become an explicit incomplete report. The pilot does not yet h
 
 ## Verification and remaining gates
 
+### Disconnect and remove scoped control data
+
+Stop every control process for the configured installation/repository and allow active work to finish or cancel. With only `DATABASE_URL`, `PERRY_INSTALLATION_ID` and `PERRY_REPOSITORY_ID` configured, run:
+
+```sh
+pnpm dev:control --disconnect
+```
+
+The command refuses while a service, publisher or other scoped operation still holds an active repository lease. On success it transactionally removes that repository's requests, assessments, comment receipts, freshness watches, remote jobs, runner identities, enrollment codes, usage state and mapped delivery receipts. A persistent disconnected marker prevents service startup, new mentions and pairing issuance. Repeating the command is safe. Another repository's records are preserved.
+
+Explicitly reconnect before starting control again:
+
+```sh
+pnpm dev:control --connect
+```
+
+Reconnect clears the disconnected marker only. Issue a new enrollment code and pair again; old runner identities and results are not restored. New mentions request fresh work.
+
+Published GitHub comments, provider/client retention, database backups, already issued GitHub source grants and local files have separate lifetimes. Legacy delivery rows created before repository mapping contain only delivery UUIDs and cannot be assigned to a scope for this purge. Automatic uninstall handling and scheduled retention remain pending.
+
+On each stopped control/runner device, identify the exact owned cache at `CACHE_ROOT/INSTALLATION_ID/REPOSITORY_ID.git` and the selected private runner identity file. Resolve and verify those paths inside the intended private directory before removing them using the device's normal file tools. Never delete a developer's working clone as cache cleanup. Apply the documented backup expiry policy and review any published comments separately. Cleanup after a lost service lease aborts active assessment and source requests before releasing healthy publication fences.
+
+### Repeatable checks
+
 Run the workspace checks and the local fixture entry point:
 
 ```sh
@@ -153,4 +177,4 @@ Set `PERRY_TEST_DATABASE_URL` through the test runtime to a dedicated disposable
 
 Live verification remains a separate maintainer task in #6: choose a private test repository and development installation, verify authorization, actual owned comments, a question reply, and redelivery/recovery. Record sanitized results. #5 separately verifies actual Anthropic review quality and billing-route acceptance on the synthetic fixture set. Neither issue closes solely because this pilot's automated tests pass.
 
-Automatic source synchronization, CI readiness reconciliation, complete readiness rules, inline conversations, managed execution, hosted overflow reports, and full retention/deletion flows remain outside this pilot. Do not expose it as a general public multi-tenant review service.
+Automatic uninstall handling, scheduled retention, complete readiness rules, inline conversations, managed execution and hosted overflow reports remain outside this pilot. Follow the [V1 execution plan](v1-execution-plan.md) before exposing it as a general public multi-tenant review service.

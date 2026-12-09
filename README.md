@@ -64,6 +64,8 @@ Package summaries describe dependency additions, removals and numeric version ch
 
 The [agent workflow](docs/agent-workflow.md) tracks implementation order, test evidence, and the next handoff.
 
+The [V1 execution plan](docs/v1-execution-plan.md) tracks remaining work and the owner acceptance checklist. Operators can [disconnect a repository and remove scoped control data](docs/github-control.md#disconnect-and-remove-scoped-control-data) after stopping its control processes.
+
 ### GitHub control pilot
 
 The single-repository control pilot accepts direct `@Perry review` comments in an open PR and direct questions in a PR or issue. It verifies signed deliveries and requester access, keeps work in PostgreSQL, fetches pinned source into an owned cache, and publishes two review comments or a separate answer. Without a model, questions return matching committed source excerpts.

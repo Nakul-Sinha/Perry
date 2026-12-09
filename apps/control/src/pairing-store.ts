@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
+import { LifecycleStore, withRepositoryAccess } from "./lifecycle-store.ts";
 
 export interface RunnerScope {installationId: string; repoId: string}
 
@@ -19,6 +20,7 @@ export class PairingStore {
   constructor(pool: Pool) {this.pool = pool;}
 
   async init(): Promise<void> {
+    await new LifecycleStore(this.pool).init();
     await this.pool.query(`
       SELECT pg_advisory_xact_lock(185304, 0);
       CREATE TABLE IF NOT EXISTS perry_pairing_codes (
@@ -41,11 +43,11 @@ export class PairingStore {
   async issue(scope: RunnerScope): Promise<{code: string; expiresAt: Date}> {
     const values = scopeValues(scope);
     const code = randomBytes(32).toString("base64url");
-    const row = await this.pool.query<{expires_at: Date}>(`
+    const row = await withRepositoryAccess(this.pool, scope, client => client.query<{expires_at: Date}>(`
       INSERT INTO perry_pairing_codes (installation_id, repo_id, code_digest, expires_at)
       VALUES ($1, $2, $3, clock_timestamp() + interval '10 minutes')
       RETURNING expires_at
-    `, [...values, digest(code)]);
+    `, [...values, digest(code)]));
     return {code, expiresAt: row.rows[0]!.expires_at};
   }
 

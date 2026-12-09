@@ -2,6 +2,8 @@ import type { Pool, PoolClient } from "pg";
 import type { MentionRequest } from "./intake.ts";
 import type { Observation, PublishedReview, ReviewWatch } from "./worker.ts";
 import type { ReadinessRevision } from "./readiness.ts";
+import { assertRepositoryActive, LifecycleError, LifecycleStore, repositoryScope, withRepositoryAccess } from "./lifecycle-store.ts";
+import type { RunnerScope } from "./pairing-store.ts";
 
 type Slot = "summary" | "findings" | "answer";
 export interface Job {
@@ -16,6 +18,8 @@ export interface Job {
 const maxAttempts = 5;
 const ddl = `
   CREATE TABLE IF NOT EXISTS perry_deliveries (id text PRIMARY KEY);
+  ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS installation_id text;
+  ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS repo_id text;
   CREATE TABLE IF NOT EXISTS perry_mentions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     scope text NOT NULL,
@@ -107,6 +111,7 @@ export class Store {
   constructor(pool: Pool) { this.pool = pool; }
 
   async init(): Promise<void> {
+    await new LifecycleStore(this.pool).init();
     // The implicit transaction includes the startup lock and all DDL.
     await this.pool.query("SELECT pg_advisory_xact_lock(185299, 0);" + ddl);
   }
@@ -115,16 +120,18 @@ export class Store {
     const scope = JSON.stringify([request.installationId, request.repoId, request.number]);
     // Serialize admission for one thread so visible jobs have stable commit order.
     // Admission and processing use distinct lock namespaces.
-    await this.pool.query(`
+    await withRepositoryAccess(this.pool, request, async client => {
+      await client.query(`
       WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock(185300, hashtext($2))),
            received AS (
-             INSERT INTO perry_deliveries (id) SELECT $1 FROM admission
+             INSERT INTO perry_deliveries (id, installation_id, repo_id) SELECT $1, $5, $6 FROM admission
              ON CONFLICT DO NOTHING RETURNING id
            )
       INSERT INTO perry_mentions (scope, comment_id, request)
       SELECT $2, $3, $4::jsonb FROM received
       ON CONFLICT (scope, comment_id) DO NOTHING
-    `, [deliveryId, scope, request.commentId, JSON.stringify(request)]);
+      `, [deliveryId, scope, request.commentId, JSON.stringify(request), request.installationId, request.repoId]);
+    });
   }
 
   async retryFailed(installationId: string, repoId: string, number: number, commentId: string): Promise<boolean> {
@@ -135,19 +142,30 @@ export class Store {
     return row.rowCount === 1;
   }
 
-  private async session<T>(run: (client: PoolClient, signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async session<T>(run: (client: PoolClient, signal: AbortSignal) => Promise<T>, repository?: RunnerScope): Promise<T> {
     const client = await this.pool.connect();
     const lifetime = new AbortController();
     const lost = () => lifetime.abort(new Error("The PostgreSQL publisher session closed."));
     client.on("error", lost);
     client.on("end", lost);
     let destroy = false;
+    let key: string | undefined;
     try {
+      if (repository) {
+        key = repositoryScope(repository);
+        const row = await client.query<{locked: boolean}>("SELECT pg_try_advisory_lock_shared(185308, hashtext($1)) AS locked", [key]);
+        if (!row.rows[0]!.locked) throw new LifecycleError("A repository lifecycle action is in progress.");
+        await assertRepositoryActive(client, repository);
+      }
       return await run(client, lifetime.signal);
     } catch (error) {
       destroy = true;
       throw error;
     } finally {
+      if (key && !destroy) {
+        try { await client.query("SELECT pg_advisory_unlock_shared(185308, hashtext($1))", [key]); }
+        catch { destroy = true; }
+      }
       lifetime.abort();
       client.removeListener("error", lost);
       client.removeListener("end", lost);
@@ -226,7 +244,7 @@ export class Store {
         }
       }
       throw signal.reason;
-    });
+    }, repository);
   }
 
   async pollOne(repository: {installationId: string; repoId: string}, check: (watch: ReviewWatch) => Promise<boolean>) {
@@ -313,6 +331,6 @@ export class Store {
         }
       }
       return false;
-    });
+    }, repository);
   }
 }
