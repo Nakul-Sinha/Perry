@@ -2,6 +2,8 @@
 
 Start with the [product specification](project%20idea.md), the [implementation plan](plan.md), and [repository rules](../AGENTS.md). Use this workflow to pick the next change and decide when another agent can depend on it.
 
+The [V1 execution plan](v1-execution-plan.md) tracks the remaining backlog, current checkpoint, dependency order and deferred human acceptance. Use it to resume implementation after the initial build milestones.
+
 ## Working on a change
 
 1. Fetch the current default branch, inspect the working tree and recent changes, and branch from the latest agreed base. Preserve edits already made by contributors.
