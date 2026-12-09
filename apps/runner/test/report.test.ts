@@ -130,6 +130,24 @@ test("unresolved risk, pending checks and unmet prerequisites independently hold
   assert.equal(report.recommendation, "HOLD");
 });
 
+test("an unassessed pinned change retains its source summary without claiming a bug assessment", () => {
+  const input = reviewed();
+  input.assessment = "unassessed";
+  input.inspection.changes = ["Copied original-cart.ts to cart.ts."];
+  input.inspection.coverage = [{path: "cart.ts", disposition: "incomplete", reason: "Exact copy, not verified as newly introduced logic."}];
+  const report = renderReport(input);
+  assert.equal(report.score, 0);
+  assert.equal(report.recommendation, "HOLD");
+  assert.match(report.summary, /Copied original-cart\.ts to cart\.ts/);
+  assert.match(report.findings, /No current bug assessment/);
+  assert.doesNotMatch(report.summary, /changed paths checked/);
+  input.readiness.freshness = "stale";
+  assert.doesNotMatch(renderReport(input).summary, /Copied original-cart/);
+  input.readiness.freshness = "current";
+  input.assessment = "failed";
+  assert.doesNotMatch(renderReport(input).summary, /Copied original-cart/);
+});
+
 test("repository text is literal inline code and cannot create its own Markdown blocks", () => {
   const input = reviewed();
   const text = "@team\n\n## fake\n`escape` [link](https://example.org) <img> ``";

@@ -106,7 +106,7 @@ async function run(args: string[]) {
     const checksRun = options.test ? await testEvidence(snapshot, options.test, undefined, options.module) : undefined;
     if (selection) {
       const context = await collectContext(snapshot);
-      const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings);
+      const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof);
       stopped.signal.throwIfAborted();
       limitations[0] = "Local preview with bounded source and no live GitHub prerequisites.";
       limitations.push("Requested " + selection.label + " model: " + selection.model + ".", ...context.limitations,

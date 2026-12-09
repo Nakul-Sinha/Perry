@@ -110,3 +110,9 @@ Tests simulate the installed executable and provider result protocol. Windows ch
 The control command can disconnect the configured repository after all control processes and active scoped operations stop. It removes scoped database results, requests, slots, watches, jobs, enrollment and usage state, then retains a disconnected marker. Explicit reconnect restores no deleted identity or result. Source caches, published comments, backups and legacy unmapped delivery receipts require the separate cleanup described in the operator guide.
 
 Independent real PostgreSQL fixtures passed for transaction rollback, cross-scope isolation, concurrent admission/pairing, two service processes, lost service leases, worker fences and aborted source requests. Automated uninstall and retention remain separate tasks in the V1 execution plan. Owner staging/deployment checks are collected in issue #21.
+
+### Handoff from added-source verification
+
+Model review now admits genuinely added code only with an in-memory host proof of its pinned merge-base absence. Investigation and fresh verification must identify the new source cause and independently establish the introduction, trigger, impact and counterevidence. Unavailable or omitted baseline context cannot stand in for absence. Exact copies retain their original path and copied marker; modified copies, moved behavior and deleted-source findings remain explicit limits.
+
+Real Git and public CLI fixtures cover an added empty-cart failure, a matching clean implementation, PR-edited planning policy, dirty working-tree repairs and retained-source exact copies with simulated model transport. All existing modified-file witness checks remain strict. A pinned unassessed change can show its factual source summary while keeping provisional 0/HOLD and no current bug assessment.

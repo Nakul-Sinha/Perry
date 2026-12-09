@@ -173,8 +173,8 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
   };
   let manifestCount = 0;
   const configs = new Map<string, boolean>();
-  for (const { path, status, previousPath } of snapshot.changes) {
-    let summary = previousPath ? `Moved ${previousPath} to ${path}.` : `${verbs[status]} ${path}.`;
+  for (const { path, status, previousPath, copied } of snapshot.changes) {
+    let summary = previousPath ? `${copied ? "Copied" : "Moved"} ${previousPath} to ${path}.` : `${verbs[status]} ${path}.`;
     let gap: string | undefined;
     if (path.split("/").at(-1) !== "package.json") {
       gap = "Outside the package manifest checks.";

@@ -84,6 +84,8 @@ export function renderReport(input: ReportInput) {
   const result = readiness(input, findings, partial);
   const currentAssessment = snapshot !== null && input.readiness.freshness !== "stale"
     && (input.assessment === "completed" || input.assessment === "partial");
+  const sourceSummary = snapshot !== null && input.readiness.freshness !== "stale"
+    && ["completed", "partial", "unassessed"].includes(input.assessment);
   const summary = [
     "## Perry review",
     `**${result.recommendation} | ${result.score}/10 merge readiness${result.provisional ? " (provisional)" : ""}**`,
@@ -95,7 +97,7 @@ export function renderReport(input: ReportInput) {
     summary.push(refs.join(" | "));
   }
   if (!currentAssessment && inspection.limitations[0]) summary.push(prose(inspection.limitations[0]));
-  if (currentAssessment && inspection.changes.length) {
+  if (sourceSummary && inspection.changes.length) {
     const bullets = inspection.changes.slice(0, 6).map(change => `- ${prose(change)}`);
     if (inspection.changes.length > bullets.length) {
       bullets.push(`- ${inspection.changes.length - bullets.length} additional summary items.`);

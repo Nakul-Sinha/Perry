@@ -225,4 +225,6 @@ test("package summaries bound details, cover all groups and withhold custom loca
   assert.doesNotMatch(withheld, /fixture\.invalid|private\/|ghp_/);
   const moved = snapshot(blob(JSON.stringify(custom)), blob(JSON.stringify(custom)), "added", "old/package.json");
   assert.equal((await inspect(moved)).changes[0], "Moved old/package.json to apps/web/package.json.");
+  moved.changes[0]!.copied = true;
+  assert.equal((await inspect(moved)).changes[0], "Copied old/package.json to apps/web/package.json.");
 });

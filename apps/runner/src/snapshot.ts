@@ -80,6 +80,22 @@ export async function openSnapshot(repo: string, base: string, head: string): Pr
     if (changes.length > maxFiles) throw new Error("The change list exceeds " + maxFiles + " paths.");
   }
 
+  // Preserve the existing rename threshold. A separate exact-copy pass avoids
+  // treating unchanged copied logic as proof of a newly authored source file.
+  if (changes.some(change => change.status === "added" && !change.previousPath)) {
+    const copies = await git([
+      "diff-tree", "-r", "-z", "--no-commit-id", "--name-status", "--find-copies=100%", "--find-copies-harder", "--diff-filter=C",
+      "-l256", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", mergeBase, head, "--",
+    ]).then(bytes => utf8.decode(bytes).split("\0")).catch(() => { throw new Error("Cannot verify a bounded exact-copy inventory."); });
+    if (copies.pop() !== "" || copies.length > maxFiles * 3) throw new Error("The exact-copy inventory exceeds its budget or is incomplete.");
+    for (let i = 0; i < copies.length;) {
+      const status = copies[i++]!, previousPath = copies[i++], path = copies[i++];
+      if (status !== "C100" || !previousPath || !path || !safePath(previousPath) || !safePath(path)) throw new Error("Unsupported exact-copy metadata.");
+      const change = changes.find(change => change.path === path && change.status === "added" && !change.previousPath);
+      if (change) { change.previousPath = previousPath; change.copied = true; }
+    }
+  }
+
   const refs = { base, head, merge_base: mergeBase };
   async function read(ref: Revision, path: string): Promise<BlobRead> {
     if (!Object.hasOwn(refs, ref) || !safePath(path)) {
