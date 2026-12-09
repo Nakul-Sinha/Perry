@@ -19,8 +19,8 @@ These are development capabilities. Context remains heuristic and bounded, nativ
 | Existing work | Saved state | Next integration check |
 | --- | --- | --- |
 | Package dependency summaries | Merged in [#23](https://github.com/Nakul-Sinha/Perry/pull/23) | 23 focused tests and required CI passed, including pinned-version output and withholding of custom locations. |
-| Operator disconnect and deletion | Commit `b5b5fc7` integrated on the current branch | Independent PostgreSQL audit passed 12 tests; integrated control suite passed 107 with one platform skip. Finish documentation and required CI before merge. |
-| Added-source verification | Commit `4b7a2d6` in `work/perry-added-evidence` | Fresh audit passed 44 focused tests. Integrate the copy label, current main and documentation, then verify required CI. |
+| Operator disconnect and deletion | Merged in [#24](https://github.com/Nakul-Sinha/Perry/pull/24) | Independent PostgreSQL audit passed 12 tests; integrated control suite passed 107 with one platform skip and required CI passed. |
+| Added-source verification | Integrated on the current branch | Fresh audit passed 44 focused tests; copy labels and conservative unassessed summaries pass the public CLI controls. Integrated suite passed 274 with seven platform skips. Confirm required CI before merge. |
 
 Do not discard or silently reimplement these branches. Confirm their diffs and retain useful tests. Interrupted work is not treated as finished.
 
@@ -109,4 +109,4 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
-The persistent completion goal is active. Package summaries are merged. Operator disconnect is audited and integrated for final documentation/CI; added-source verification is audited and awaiting parent integration. Finish this batch, then implement structured assessments and approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.
+The persistent completion goal is active. Package summaries and operator disconnect are merged. Added-source verification is audited and integrated for final required CI. Shared structured-assessment design has a verified compiled-package build strategy; implementation of that package and an independent approved-policy reader is assigned with separate file ownership. Finish the saved batch, wire the structured contract through runner/control/remote recovery, then integrate approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.
