@@ -62,6 +62,8 @@ Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic com
 
 Package summaries describe dependency additions, removals and numeric version changes. Custom URLs and local dependency locations are withheld from those summaries.
 
+Commit an optional [`.perry.yml` policy](docs/repository-policy.md) to the trusted base branch to select approved planning paths and lower the review deadline. Perry reads that pinned policy for reviews and questions. A PR's policy edits remain proposed changes, and unavailable profile or check requests remain explicit coverage gaps.
+
 Add `--json` to a local review for the versioned [structured assessment](docs/assessment-contract.md), including coverage, source spans, check outcomes and provenance. Control stores that assessment and recomputes readiness from GitHub facts. Older text-only results retain historical findings with a provisional 0/10 until reviewed again. If comments overflow, the complete assessment remains stored and publication is marked incomplete; protected report access is still being built.
 
 The [agent workflow](docs/agent-workflow.md) tracks implementation order, test evidence, and the next handoff.
