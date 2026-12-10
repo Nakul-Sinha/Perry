@@ -11,10 +11,14 @@ test("projects only local JSONC aliases including trailing commas and root-relat
   }`);
   assert.deepEqual(result, {aliases: [
     {pattern: "@app/*", targets: ["src/*"]}, {pattern: "@shared/*", targets: ["shared/*"]},
-    {pattern: "@windows/*", targets: ["shared/*"]},
+    {pattern: "@windows/*", targets: ["shared/*"]}, {pattern: "*", targets: ["src/*"]},
   ], gaps: []});
   assert.deepEqual(projectRootAliases('{"compilerOptions":{"paths":{"api":["./src/api.ts"]}}}'),
     {aliases: [{pattern: "api", targets: ["src/api.ts"]}], gaps: []});
+  assert.deepEqual(projectRootAliases('{"compilerOptions":{"baseUrl":"src"}}'),
+    {aliases: [{pattern: "*", targets: ["src/*"]}], gaps: []});
+  assert.deepEqual(projectRootAliases('{"compilerOptions":{"baseUrl":".","paths":{"*":["generated/*"]}}}'),
+    {aliases: [{pattern: "*", targets: ["generated/*", "*"]}], gaps: []});
 });
 
 test("inherited configuration and project references cannot silently invent an effective alias", () => {
@@ -30,7 +34,7 @@ test("inherited configuration and project references cannot silently invent an e
 test("absolute paths, escapes, invalid shapes and excess aliases stay unavailable", () => {
   for (const compilerOptions of [
     {baseUrl: "../outside"}, {baseUrl: "/outside"}, {baseUrl: "C:\\outside"}, {baseUrl: "https://private.invalid"},
-    {baseUrl: "*"}, {paths: []}, {paths: {"api": ["../outside.ts"]}}, {paths: {"api": ["/outside.ts"]}},
+    {baseUrl: "*"}, {paths: []}, {paths: null}, {paths: {"api": ["../outside.ts"]}}, {paths: {"api": ["/outside.ts"]}},
     {paths: {"api": ["C:\\outside.ts"]}}, {paths: {"api": ["//host/private.ts"]}}, {paths: {"api": ["file:private"]}},
     {paths: {"../api": ["src/api.ts"]}}, {paths: {"@**": ["src/*"]}}, {paths: {"api": []}},
     {paths: {"api": [7]}}, {paths: {"api": Array.from({length: 9}, () => "src/api.ts")}},

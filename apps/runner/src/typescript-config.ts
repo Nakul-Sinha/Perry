@@ -48,8 +48,8 @@ export function projectRootAliases(text: string): TypeScriptAliasProjection {
     const basePath = baseUrl === undefined ? "" : target(baseUrl, root);
     if (basePath === undefined || basePath.includes("*")) return empty("invalid_alias");
     const base = basePath ? root + "/" + basePath : root;
-    const paths = own(compiler, "paths");
-    if (paths === undefined) return {aliases: [], gaps};
+    const suppliedPaths = own(compiler, "paths");
+    const paths = suppliedPaths === undefined ? {} : suppliedPaths;
     if (!record(paths) || Object.keys(paths).length > 32) return empty("invalid_alias");
     const aliases: ProjectedAlias[] = [];
     for (const [key, entries] of Object.entries(paths)) {
@@ -61,6 +61,17 @@ export function projectRootAliases(text: string): TypeScriptAliasProjection {
         targets.push(resolved);
       }
       aliases.push({pattern: key, targets});
+    }
+    if (baseUrl !== undefined) {
+      const fallback = basePath ? basePath + "/*" : "*";
+      const wildcard = aliases.find(alias => alias.pattern === "*");
+      if (wildcard && !wildcard.targets.includes(fallback)) {
+        if (wildcard.targets.length >= 8) return empty("invalid_alias");
+        wildcard.targets.push(fallback);
+      } else if (!wildcard) {
+        if (aliases.length >= 32) return empty("invalid_alias");
+        aliases.push({pattern: "*", targets: [fallback]});
+      }
     }
     return {aliases, gaps};
   } catch {return empty("invalid_jsonc");}
