@@ -4,10 +4,10 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function openaiMessage(model: string, instructions: string, payload: string, apiKey: string): Promise<string> {
+export async function openaiMessage(model: string, instructions: string, payload: string, apiKey: string, signal?: AbortSignal): Promise<string> {
   const reply = await postModelJson("https://api.openai.com/v1/responses", apiKey, {
     model, instructions, input: payload, store: false, tools: [], max_output_tokens: 3000,
-  });
+  }, signal);
   const invalid = new Error("OpenAI returned an incomplete or unsupported response.");
   if (!record(reply) || reply.status !== "completed" || reply.error != null || reply.incomplete_details != null
     || !Array.isArray(reply.output)) throw invalid;
