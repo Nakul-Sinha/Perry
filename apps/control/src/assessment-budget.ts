@@ -1,6 +1,7 @@
 import type { MentionRequest } from "./intake.ts";
 import type { UsageStore } from "./usage-store.ts";
 import type { Bodies, Refs } from "./worker.ts";
+import { failedReview } from "./review-result.ts";
 
 export function dailyAssessmentLimit(value: string | undefined): number | undefined {
   if (value === undefined) return;
@@ -28,8 +29,5 @@ export async function assessmentAdmission(
     signal.throwIfAborted();
     reason = "The assessment allowance could not be checked. No assessment ran. Ask again after accounting recovers.";
   }
-  return request.kind === "review" ? {
-    summary: "## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\n" + reason,
-    findings: "## Bugs and suggested fixes\n\n" + reason + " No current bug assessment is available.",
-  } : {answer: "## Perry answer\n\n" + reason};
+  return request.kind === "review" ? failedReview(reason) : {answer: "## Perry answer\n\n" + reason};
 }

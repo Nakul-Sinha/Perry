@@ -3,6 +3,8 @@ import type { Pool } from "pg";
 import type { MentionRequest } from "./intake.ts";
 import type { RunnerScope } from "./pairing-store.ts";
 import type { Bodies, Refs } from "./worker.ts";
+import { COMMENT_BUDGET_BYTES, parseAssessment } from "@perry/review";
+import { decodeReview } from "./review-result.ts";
 
 export interface RemoteClaim {
   jobId: string;
@@ -24,25 +26,23 @@ const activeRunner = `
     FOR SHARE
   )`;
 const ownedLease = activeRunner + `, owned AS MATERIALIZED (
-    SELECT j.id, j.lease_until, j.expires_at, j.request->>'kind' AS kind, j.result
+    SELECT j.id, j.lease_until, j.expires_at, j.request->>'kind' AS kind, j.result, j.base_sha, j.head_sha
     FROM active_runner r JOIN perry_remote_jobs j ON j.runner_id = r.id
     WHERE j.installation_id = $1 AND j.repo_id = $2 AND j.id = $4 AND j.lease_digest = $5 AND NOT j.cancelled
     FOR UPDATE OF j
   )`;
 
-function resultKind(bodies: unknown) {
+function checkedResult(bodies: unknown): {kind: "review" | "question"; bodies: object} | null {
   if (bodies === null || typeof bodies !== "object" || Array.isArray(bodies)) return null;
   const fields = Object.keys(bodies);
-  if (!Object.values(bodies).every(value => typeof value === "string" && value.trim().length > 0
-    && Buffer.byteLength(value) <= 58_000 && !/[\u0000\uD800-\uDFFF]/u.test(value))) return null;
-  const data = bodies as Record<string, string>;
-  if (fields.length === 1 && fields[0] === "answer" && data.answer?.startsWith("## Perry answer\n\n")) return "question";
-  if (fields.length !== 2 || !fields.includes("summary") || !fields.includes("findings")
-    || !data.findings?.startsWith("## Bugs and suggested fixes\n\n") || !data.summary) return null;
-  const [heading, gap, line, ...details] = data.summary.split("\n");
-  const status = /^\*\*(HOLD|DO NOT MERGE) \| ([0-9]|10)\/10 merge readiness( \(provisional\))?\*\*$/;
-  if (heading === "## Perry review" && gap === "" && status.test(line ?? "")
-    && !details.some(value => /^\s*\*\*(?:HOLD|(?:DO NOT )?MERGE)\s*\|/i.test(value))) return "review";
+  const data = bodies as Record<string, unknown>;
+  if (fields.length === 1 && fields[0] === "answer" && typeof data.answer === "string" && data.answer.startsWith("## Perry answer\n\n")
+    && Buffer.byteLength(data.answer) <= COMMENT_BUDGET_BYTES && !/[\u0000\uD800-\uDFFF]/u.test(data.answer)) return {kind: "question", bodies: {answer: data.answer}};
+  if (fields.length === 1 && fields[0] === "assessment") {
+    try {return {kind: "review", bodies: {assessment: parseAssessment(data.assessment)}};}
+    catch {return null;}
+  }
+  return null;
   return null;
 }
 
@@ -122,33 +122,37 @@ export class RemoteStore {
     return updated.rowCount === 1;
   }
 
-  async complete(scope: RunnerScope, runnerId: string, jobId: string, leaseToken: string, bodies: Bodies): Promise<boolean> {
-    const kind = resultKind(bodies);
-    if (!kind || !uuid.test(runnerId) || !uuid.test(jobId) || !leaseFormat.test(leaseToken)) return false;
+  async complete(scope: RunnerScope, runnerId: string, jobId: string, leaseToken: string, bodies: unknown): Promise<boolean> {
+    const checked = checkedResult(bodies);
+    if (!checked || !uuid.test(runnerId) || !uuid.test(jobId) || !leaseFormat.test(leaseToken)) return false;
     // Keep the digest as a receipt so the winning runner can retry a lost acknowledgement.
     const saved = await this.pool.query(ownedLease + `, saved AS (
       UPDATE perry_remote_jobs j SET result = $7::jsonb, lease_until = NULL
       FROM owned WHERE j.id = owned.id AND owned.result IS NULL AND least(owned.lease_until, owned.expires_at) > clock_timestamp() AND owned.kind = $6
+        AND ($6 = 'question' OR $7::jsonb->'assessment'->'snapshot' = 'null'::jsonb OR
+          ($7::jsonb->'assessment'->'snapshot'->>'base' = owned.base_sha AND $7::jsonb->'assessment'->'snapshot'->>'head' = owned.head_sha))
       RETURNING j.id
     )
       SELECT id FROM saved UNION ALL SELECT id FROM owned WHERE result = $7::jsonb
-    `, [scope.installationId, scope.repoId, runnerId, jobId, digest(leaseToken), kind, JSON.stringify(bodies)]);
+    `, [scope.installationId, scope.repoId, runnerId, jobId, digest(leaseToken), checked.kind, JSON.stringify(checked.bodies)]);
     return saved.rowCount === 1;
   }
 
   async result(jobId: string): Promise<Bodies | null> {
-    const row = await this.pool.query<{result: Bodies | null; cancelled: boolean}>(`
+    const row = await this.pool.query<{result: Bodies | {assessment: unknown} | null; cancelled: boolean; base_sha: string; head_sha: string}>(`
       WITH job AS MATERIALIZED (
-        SELECT id, result, cancelled, expires_at FROM perry_remote_jobs WHERE id = $1 FOR UPDATE
+        SELECT id, result, cancelled, expires_at, base_sha, head_sha FROM perry_remote_jobs WHERE id = $1 FOR UPDATE
       ), expired AS (
         UPDATE perry_remote_jobs j SET cancelled = true, runner_id = NULL, lease_digest = NULL, lease_until = NULL
         FROM job WHERE j.id = job.id AND job.result IS NULL AND NOT job.cancelled AND job.expires_at <= clock_timestamp()
         RETURNING j.id
       )
-      SELECT result, (cancelled OR EXISTS (SELECT 1 FROM expired)) AS cancelled FROM job
+      SELECT result, base_sha, head_sha, (cancelled OR EXISTS (SELECT 1 FROM expired)) AS cancelled FROM job
     `, [jobId]);
     if (row.rows[0]?.cancelled) throw new Error("The remote assessment was cancelled.");
-    return row.rows[0]?.result ?? null;
+    const job = row.rows[0];
+    if (!job?.result) return null;
+    return "answer" in job.result ? job.result : decodeReview(job.result, {base: job.base_sha, head: job.head_sha});
   }
 
   async cancel(jobId: string): Promise<void> {

@@ -2,6 +2,8 @@ import type { Pool, PoolClient } from "pg";
 import type { MentionRequest } from "./intake.ts";
 import type { Observation, PublishedReview, ReviewWatch } from "./worker.ts";
 import type { ReadinessRevision } from "./readiness.ts";
+import { parseAssessment, type CodeAssessment } from "@perry/review";
+import { RESULT_BYTES } from "./review-result.ts";
 import { assertRepositoryActive, LifecycleError, LifecycleStore, repositoryScope, withRepositoryAccess } from "./lifecycle-store.ts";
 import type { RunnerScope } from "./pairing-store.ts";
 
@@ -75,7 +77,7 @@ function createJob(client: PoolClient, id: string, scope: string, request: Menti
     async saveResult(value) {
       signal.throwIfAborted();
       const json = JSON.stringify(value);
-      if (!json || json === "null" || Buffer.byteLength(json) > 1024 * 1024) throw new Error("Invalid stored result.");
+      if (!json || json === "null" || Buffer.byteLength(json) > RESULT_BYTES) throw new Error("Invalid stored result.");
       const saved = await client.query(`
         UPDATE perry_mentions SET result = $2::jsonb
         WHERE id = $1 AND (result IS NULL OR result = $2::jsonb)
@@ -266,10 +268,11 @@ export class Store {
         try {
           const selected = await client.query<{
             request:MentionRequest; refs:PublishedReview; observed:Observation|null; summary:string|null; findings:string|null;
-            assessmentSummary:string|null; readiness:ReadinessRevision|null; pendingReadiness:ReadinessRevision|null;
+            assessmentSummary:string|null; codeAssessment:CodeAssessment|null; readiness:ReadinessRevision|null; pendingReadiness:ReadinessRevision|null;
           }>(`
             SELECT m.request, w.reviewed AS refs, w.observed, s.comment_id AS summary, f.comment_id AS findings,
-              m.result->'bodies'->>'summary' AS "assessmentSummary", w.readiness, w.pending_readiness AS "pendingReadiness"
+              m.result->'bodies'->>'summary' AS "assessmentSummary", m.result->'bodies'->'assessment' AS "codeAssessment",
+              w.readiness, w.pending_readiness AS "pendingReadiness"
             FROM perry_review_watches w JOIN perry_mentions m ON m.id = w.mention_id
             LEFT JOIN perry_slots s ON s.scope = w.scope AND s.name = 'summary'
             LEFT JOIN perry_slots f ON f.scope = w.scope AND f.name = 'findings'
@@ -282,7 +285,8 @@ export class Store {
               throw new Error("Both owned slots are required for review maintenance.");
             }
             const retired = await check({
-              ...row, summary: row.summary, findings: row.findings, assessmentSummary: row.assessmentSummary, signal,
+              ...row, summary: row.summary, findings: row.findings, assessmentSummary: row.assessmentSummary,
+              codeAssessment: row.codeAssessment ? parseAssessment(row.codeAssessment, row.refs) : null, signal,
               async begin(observed) {
                 signal.throwIfAborted();
                 const saved = await client.query(`

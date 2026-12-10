@@ -62,6 +62,8 @@ Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic com
 
 Package summaries describe dependency additions, removals and numeric version changes. Custom URLs and local dependency locations are withheld from those summaries.
 
+Add `--json` to a local review for the versioned [structured assessment](docs/assessment-contract.md), including coverage, source spans, check outcomes and provenance. Control stores that assessment and recomputes readiness from GitHub facts. Older text-only results retain historical findings with a provisional 0/10 until reviewed again. If comments overflow, the complete assessment remains stored and publication is marked incomplete; protected report access is still being built.
+
 The [agent workflow](docs/agent-workflow.md) tracks implementation order, test evidence, and the next handoff.
 
 The [V1 execution plan](docs/v1-execution-plan.md) tracks remaining work and the owner acceptance checklist. Operators can [disconnect a repository and remove scoped control data](docs/github-control.md#disconnect-and-remove-scoped-control-data) after stopping its control processes.

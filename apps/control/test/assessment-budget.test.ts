@@ -11,6 +11,7 @@ import type { MentionRequest } from "../src/intake.ts";
 import { Store } from "../src/store.ts";
 import { UsageStore } from "../src/usage-store.ts";
 import { processMention, type Bodies } from "../src/worker.ts";
+import { reviewFixture } from "./support/assessment.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 const refs = {base: "a".repeat(40), head: "b".repeat(40)};
@@ -80,7 +81,7 @@ test("assessment limits precede source work and survive queue publication recove
       if (denied) return denied;
       // This callback stands for either local source/model work or remote enqueue.
       assessments++;
-      return r.kind === "review" ? {summary: "## Perry review\n\n**HOLD | 6/10 merge readiness**", findings: "## Bugs and suggested fixes\n\nNo verified bugs."}
+      return r.kind === "review" ? reviewFixture(pinned)
         : {answer: "## Perry answer\n\nCited source."};
     }), scope,
   );
@@ -102,7 +103,7 @@ test("assessment limits precede source work and survive queue publication recove
     assert.equal(assessments, 1);
     assert.equal((await usage.totals(r)).used, 1);
     assert.equal(comments.size, 2);
-    assert.match(body(r, "summary"), /HOLD \| 6\/10/);
+    assert.match(body(r, "summary"), /HOLD \| 7\/10/);
   });
 
   await t.test("exhaustion publishes a provisional review and a separate question without assessment", async () => {

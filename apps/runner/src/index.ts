@@ -1,11 +1,12 @@
 import { parseArgs } from "node:util";
+import { AssessmentError, COMMENT_BUDGET_BYTES, renderAssessment, snapshotSchema, type CheckEvidence, type CodeAssessment } from "@perry/review";
 import type { ReportInput, Snapshot } from "./contracts.ts";
 import { inspect } from "./inspect.ts";
 import { inspectModules } from "./module-syntax.ts";
 import { inspectImports } from "./module-imports.ts";
-import { renderReport } from "./report.ts";
+import { createAssessment } from "./assessment.ts";
 import { openSnapshot } from "./snapshot.ts";
-import { testEvidence } from "./test-evidence.ts";
+import { collectTestEvidence } from "./test-evidence.ts";
 import { collectContext } from "./model-context.ts";
 import { investigate, selectModel } from "./model-review.ts";
 import { answerQuestion } from "./answer.ts";
@@ -73,6 +74,7 @@ async function run(args: string[]) {
 
   let snapshot: Snapshot | null = null;
   let input: ReportInput;
+  let checks: CheckEvidence[] = [];
   const shutdown = () => stopped.abort();
   if (selection?.preflight) {
     process.once("SIGINT", shutdown);
@@ -81,7 +83,12 @@ async function run(args: string[]) {
   try {
     await selection?.preflight?.();
     stopped.signal.throwIfAborted();
-    snapshot = await openSnapshot(options.repo, options.base, options.head);
+    const acquired = await openSnapshot(options.repo, options.base, options.head);
+    if (args[0] === "review" && (!snapshotSchema.safeParse({base: acquired.base, head: acquired.head, merge_base: acquired.merge_base, changes: acquired.changes}).success
+      || new Set(acquired.changes.map(change => change.path)).size !== acquired.changes.length)) {
+      throw new AssessmentError("Source acquisition exceeded the supported assessment inventory limits.");
+    }
+    snapshot = acquired;
     if (args[0] === "ask") {
       const answer = await answerQuestion(snapshot, options.question!, selection?.model, selection?.connect);
       stopped.signal.throwIfAborted();
@@ -103,7 +110,10 @@ async function run(args: string[]) {
     let assessment: ReportInput["assessment"] = "unassessed";
     if (!coverage.length) assessment = "completed";
     else if (checked || findings.length) assessment = "partial";
-    const checksRun = options.test ? await testEvidence(snapshot, options.test, undefined, options.module) : undefined;
+    const runtime = options.test ? await collectTestEvidence(snapshot, options.test, undefined, options.module) : undefined;
+    const checksRun = runtime?.notes;
+    checks = runtime?.checks ?? [];
+    if (runtime && !checks.length) limitations.push(...runtime.notes);
     if (selection) {
       const context = await collectContext(snapshot);
       const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof);
@@ -134,7 +144,7 @@ async function run(args: string[]) {
       }
     }
     input = {
-      snapshot, readiness: localReadiness,
+      snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: !!runtime && !checks.length},
       assessment,
       inspection: { coverage, findings, changes: [...manifest.changes, ...modules.changes], limitations },
     };
@@ -150,7 +160,7 @@ async function run(args: string[]) {
     const reason = stopped.signal.aborted ? "The native Claude review was cancelled."
       : error instanceof NativeClaudeUnavailable || (!snapshot && error instanceof Error) ? error.message : "Local inspection could not finish.";
     input = {
-      snapshot, readiness: localReadiness, assessment: "failed",
+      snapshot, readiness: localReadiness, assessment: stopped.signal.aborted ? "canceled" : "failed",
       inspection: { changes: [], findings: [], coverage: [], limitations: [reason] },
     };
   } finally {
@@ -159,9 +169,25 @@ async function run(args: string[]) {
       process.removeListener("SIGTERM", shutdown);
     }
   }
-  const report = renderReport(input);
-  console.log(options.json ? JSON.stringify(report) : report.summary + "\n\n---\n\n" + report.findings);
-  return input.assessment === "failed" ? 1 : 0;
+  const backend = options["anthropic-model"] !== undefined ? "anthropic" : options["openai-model"] !== undefined ? "openai"
+    : options["opencode-chat-model"] !== undefined ? "opencode-chat" : options["claude-cli-model"] !== undefined ? "claude-cli" : "static";
+  const connection = {backend, requestedModel: selection?.model ?? null} as const;
+  let assessment: CodeAssessment;
+  try { assessment = await createAssessment(snapshot, input, {checks, connection}); }
+  catch {
+    input = {snapshot, readiness: localReadiness, assessment: "failed", inspection: {changes: [], findings: [], coverage: [],
+      limitations: ["Source evidence could not be assembled into the supported assessment contract. No current bug assessment is available."]}};
+    assessment = await createAssessment(snapshot, input, {connection});
+  }
+  const report = renderAssessment(assessment, input.readiness);
+  const oversized = Buffer.byteLength(report.summary) > COMMENT_BUDGET_BYTES || Buffer.byteLength(report.findings) > COMMENT_BUDGET_BYTES;
+  const display = oversized ? {
+    summary: "## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\nThe rendered review exceeds the comment budget. Publication is incomplete. The complete structured assessment is retained in the JSON assessment field.",
+    findings: "## Bugs and suggested fixes\n\nThe full finding list exceeds the comment budget. Inspect assessment.findings in this JSON result for all accepted findings and suggested fixes.",
+    score: 0, recommendation: "HOLD" as const,
+  } : report;
+  console.log(options.json ? JSON.stringify({...display, assessment}) : report.summary + "\n\n---\n\n" + report.findings);
+  return assessment.status === "failed" || assessment.status === "canceled" ? 1 : 0;
 }
 
 process.exitCode = await run(process.argv.slice(2));

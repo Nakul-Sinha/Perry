@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { MentionRequest } from "./intake.ts";
 import type { Bodies, Refs } from "./worker.ts";
+import { parseAssessment } from "@perry/review";
+import { renderReview, RESULT_BYTES } from "./review-result.ts";
 
 // Both workspace packages are distributed together. Use the matching source
 // or built entry point, always outside the repository being reviewed.
@@ -50,6 +52,7 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
   model?: string | ApprovedModel, check?: ApprovedCheck,
   runtime: {env: NodeJS.ProcessEnv; execute: typeof execFile} = {env: process.env, execute: execFile}): Promise<Bodies> {
   const args = [runner, r.kind === "review" ? "review" : "ask", "--json", "--repo", repo, "--base", refs.base, "--head", refs.head];
+  const connection = typeof model === "string" ? approvedModel({PERRY_ANTHROPIC_MODEL: model}) : model;
   if (r.kind === "question") args.push("--question=" + r.text);
   const env: NodeJS.ProcessEnv = { PATH: runtime.env.PATH, SystemRoot: runtime.env.SystemRoot };
   const selected = r.kind === "review" && refs.sameRepository === true ? check : undefined;
@@ -62,8 +65,8 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
       if (runtime.env[name]) env[name] = runtime.env[name];
     }
   }
-  if (model) {
-    const selectedModel = typeof model === "string" ? approvedModel({PERRY_ANTHROPIC_MODEL: model})! : model;
+  if (connection) {
+    const selectedModel = connection;
     const provider = providers[selectedModel.provider];
     args.push(provider.flag, selectedModel.model);
     if (provider.key && runtime.env[provider.key]) env[provider.key] = runtime.env[provider.key];
@@ -74,7 +77,7 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
     }
   }
   const body = await new Promise<string>((resolve, reject) => {
-    runtime.execute(process.execPath, args, { env, signal, timeout: selected ? 250_000 : 150_000, maxBuffer: 1024 * 1024, windowsHide: true },
+    runtime.execute(process.execPath, args, { env, signal, timeout: selected ? 250_000 : 150_000, maxBuffer: RESULT_BYTES, windowsHide: true },
       (error, stdout) => {
         if (error && error.code !== 1) reject(new Error("Local runner unavailable."));
         else resolve(stdout);
@@ -82,11 +85,16 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
   });
   const report = JSON.parse(body);
   if (r.kind === "question" && typeof report?.answer === "string") return { answer: report.answer };
-  if (r.kind === "review" && typeof report?.summary === "string" && typeof report.findings === "string"
-    && Number.isInteger(report.score) && report.score >= 0 && report.score <= 10
-    && ["HOLD", "DO NOT MERGE"].includes(report.recommendation)) {
-    const limitation = check && !selected ? "\n\nThe configured runtime check was skipped because the PR head could not be verified as belonging to this repository." : "";
-    return {summary: report.summary, findings: report.findings + limitation};
+  if (r.kind === "review" && report?.assessment) {
+    const assessment = parseAssessment(report.assessment, refs);
+    if (assessment.provenance.backend !== (connection?.provider ?? "static")
+      || assessment.provenance.requestedModel !== (connection?.model ?? null)) throw new Error("The local result used a different model connection.");
+    if (check && !selected) {
+      assessment.limitations.push("The configured runtime check was skipped because the PR head could not be verified as belonging to this repository.");
+      assessment.unresolvedMaterialRisk = true;
+      if (assessment.status === "completed") assessment.status = "partial";
+    }
+    return renderReview(parseAssessment(assessment, refs));
   }
   throw new Error("Invalid local result.");
 }

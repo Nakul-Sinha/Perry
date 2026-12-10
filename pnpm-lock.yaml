@@ -181,6 +181,9 @@ importers:
       '@octokit/rest':
         specifier: 22.0.1
         version: 22.0.1
+      '@perry/review':
+        specifier: workspace:*
+        version: link:../../packages/review
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -191,9 +194,18 @@ importers:
 
   apps/runner:
     dependencies:
+      '@perry/review':
+        specifier: workspace:*
+        version: link:../../packages/review
       acorn:
         specifier: 8.19.0
         version: 8.19.0
+
+  packages/review:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
 packages:
 
@@ -496,6 +508,9 @@ packages:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
     engines: {node: '>=0.4'}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@octokit/auth-app@8.3.1':
@@ -767,3 +782,5 @@ snapshots:
   universal-user-agent@7.0.3: {}
 
   xtend@4.0.2: {}
+
+  zod@4.6.7: {}

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { privateCacheDirectory, readRunnerIdentity, type Identity } from "./pair-cli.ts";
 import { selectModel } from "./model-review.ts";
+import { MAX_ASSESSMENT_BYTES, parseAssessment, type CodeAssessment } from "@perry/review";
 
 type Request = {
   installationId: string; repoId: string; owner: string; repo: string; number: number;
@@ -9,8 +10,8 @@ type Request = {
 };
 type Refs = {base: string; head: string; sameRepository?: boolean};
 type Lease = {jobId: string; leaseToken: string; sourceToken: string; request: Request; refs: Refs};
-type Bodies = {summary: string; findings: string} | {answer: string};
-type Assess = (job: Lease, signal: AbortSignal) => Promise<Bodies>;
+type Bodies = {assessment: CodeAssessment} | {answer: string};
+type Assess = (job: Lease, signal: AbortSignal) => Promise<unknown>;
 type Pause = (ms: number, signal: AbortSignal) => Promise<void>;
 const pause: Pause = (ms, signal) => sleep(ms, undefined, {signal});
 const validSha = /^[a-f0-9]{40}$/;
@@ -20,6 +21,7 @@ const record = (v: unknown): v is Record<string,unknown> => typeof v === "object
 function lease(value: unknown, id: Identity): Lease {
   const invalid = new Error("The control service returned an invalid or out-of-scope job.");
   if (!record(value) || !record(value.request) || !record(value.refs)) throw invalid;
+  if (value.protocolVersion !== 2) throw new NeedsUpdate();
   const {request: r, refs, jobId, leaseToken, sourceToken} = value;
   if (typeof jobId !== "string" || !uuid.test(jobId) || typeof leaseToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(leaseToken)
     || typeof sourceToken !== "string" || !/^[!-~]{1,4096}$/.test(sourceToken)
@@ -39,12 +41,19 @@ function lease(value: unknown, id: Identity): Lease {
 class Revoked extends Error {
   constructor() { super("The runner identity was rejected. Check its registration with the control operator."); }
 }
+class NeedsUpdate extends Error {
+  constructor() {super("The control service rejected the runner protocol. Check the server address and update Perry so both support structured assessment protocol 2.");}
+}
 
 async function post(id: Identity, route: string, body: object, signal: AbortSignal, timeout = 10_000) {
   const response = await fetch(id.origin + "/runners/jobs/" + route, {method:"POST", redirect:"error",
     headers:{Authorization:"Bearer " + id.token, "Content-Type":"application/json"}, body:JSON.stringify(body),
     signal:AbortSignal.any([signal, AbortSignal.timeout(timeout)])});
   if (response.status === 401 || response.status === 403) {await response.body?.cancel(); throw new Revoked();}
+  if (response.status === 426 || (route === "claim" && response.status === 400)) {
+    await response.body?.cancel();
+    throw new NeedsUpdate();
+  }
   return response;
 }
 
@@ -71,17 +80,18 @@ async function parseClaim(response: Response): Promise<unknown> {
 }
 
 function checkedBodies(value: unknown, job: Lease, id: Identity): Bodies {
-  const keys = job.request.kind === "review" ? ["summary", "findings"] : ["answer"];
-  if (!record(value) || Object.keys(value).length !== keys.length || !keys.every(k => {
-    const text = value[k];
-    return typeof text === "string" && !!text.trim() && Buffer.byteLength(text) <= 58_000
-      && ![id.token, job.leaseToken, job.sourceToken].some(secret => text.includes(secret));
-  }) || Buffer.byteLength(JSON.stringify({leaseToken:job.leaseToken, bodies:value})) > 180_000) throw new Error("Invalid result.");
-  return value as Bodies;
+  if (!record(value)) throw new Error("Invalid result.");
+  const json = JSON.stringify(value);
+  if ([id.token, job.leaseToken, job.sourceToken].some(secret => json.includes(secret))) throw new Error("Invalid result.");
+  if (job.request.kind === "review") return {assessment: parseAssessment(value.assessment, job.refs)};
+  if (Object.keys(value).length !== 1 || typeof value.answer !== "string" || !value.answer.trim()
+    || Buffer.byteLength(value.answer) > 58_000) throw new Error("Invalid result.");
+  return {answer: value.answer};
 }
 
 async function submit(id: Identity, job: Lease, bodies: Bodies, signal: AbortSignal, wait: Pause) {
   const receipt = {leaseToken:job.leaseToken, bodies};
+  if (Buffer.byteLength(JSON.stringify(receipt)) > MAX_ASSESSMENT_BYTES + 4096) throw new Error("The result exceeds its upload budget.");
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await wait(500 * attempt, signal);
     signal.throwIfAborted();
@@ -91,7 +101,7 @@ async function submit(id: Identity, job: Lease, bodies: Bodies, signal: AbortSig
       status = res.status;
       await res.body?.cancel();
     } catch (error) {
-      if (error instanceof Revoked) throw error;
+      if (error instanceof Revoked || error instanceof NeedsUpdate) throw error;
       signal.throwIfAborted();
       continue;
     }
@@ -102,7 +112,7 @@ async function submit(id: Identity, job: Lease, bodies: Bodies, signal: AbortSig
 }
 
 export async function runRemoteOnce(id: Identity, signal: AbortSignal, assess: Assess, wait: Pause = pause): Promise<boolean> {
-  const claimed = await post(id, "claim", {}, signal, 60_000);
+  const claimed = await post(id, "claim", {protocolVersion:2}, signal, 60_000);
   if (claimed.status === 204) return false;
   const job = lease(await parseClaim(claimed), id);
   const ending = new AbortController();
@@ -128,10 +138,12 @@ export async function runRemoteOnce(id: Identity, signal: AbortSignal, assess: A
     try { bodies = checkedBodies(await assess(job, active), job, id); }
     catch {
       active.throwIfAborted();
-      bodies = job.request.kind === "review" ? {
-        summary:"## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\nThe paired runner could not finish the assessment.",
-        findings:"## Bugs and suggested fixes\n\nThe assessment is incomplete. Request another review to retry.",
-      } : {answer:"## Perry answer\n\nThe paired runner could not assess the requested source. Ask again to retry."};
+      bodies = job.request.kind === "review" ? {assessment: parseAssessment({schemaVersion:"1.0", status:"failed",
+        reason:"The paired runner could not finish the assessment.", snapshot:null, changes:[], findings:[], coverage:[], sources:[], checks:[],
+        limitations:["The assessment is incomplete. Request another review to retry."], unresolvedMaterialRisk:true,
+        provenance:{engineVersion:"0.0.0",profileVersion:"remote-unassessed-1",promptVersion:null,packVersion:null,
+          backend:"static",requestedModel:null,actualModel:null,usage:null,tools:[{name:"node",version:process.versions.node}]}})}
+        : {answer:"## Perry answer\n\nThe paired runner could not assess the requested source. Ask again to retry."};
     }
     active.throwIfAborted();
     await submit(id, job, bodies, active, wait);
@@ -184,7 +196,7 @@ export async function runRemote(args: string[]): Promise<void> {
         if (!worked) delay = 2000;
       } catch (error) {
         if (stop.signal.aborted) break;
-        if (error instanceof Revoked) throw error;
+        if (error instanceof Revoked || error instanceof NeedsUpdate) throw error;
         console.error("The runner request did not finish. Retrying.");
         delay = 5000;
       }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "../src/contracts.ts";
-import { nodeImage, testEvidence } from "../src/test-evidence.ts";
+import { collectTestEvidence, nodeImage, testEvidence } from "../src/test-evidence.ts";
 
 test("an approved test compares the exact merge base and head and retains both outcomes", async () => {
   const snapshot: Snapshot = {
@@ -20,6 +20,34 @@ test("an approved test compares the exact merge base and head and retains both o
   assert.deepEqual(calls, ["merge_base", "head"]);
   assert.ok(notes.some(note => note.includes(snapshot.merge_base + ": passed")));
   assert.ok(notes.some(note => note.includes(snapshot.head + ": failed")));
+});
+
+test("structured checks retain actual pinned outcomes without interpreting display notes", async () => {
+  const snapshot: Snapshot = {base: "a".repeat(40), merge_base: "b".repeat(40), head: "c".repeat(40), changes: [],
+    read: async () => ({kind: "text", text: "export {};"})};
+  let calls = 0;
+  const result = await collectTestEvidence(snapshot, "test/cart.test.mjs", async () => {
+    return ++calls === 1 ? {status: "failed", detail: "The selected baseline failed."} : {status: "passed", detail: "The selected head passed."};
+  }, "src/cart.mjs");
+  assert.deepEqual(result.checks.map(check => [check.ref, check.sha, check.status]), [
+    ["merge_base", snapshot.merge_base, "failed"], ["head", snapshot.head, "passed"],
+  ]);
+  assert.ok(result.checks.every(check => check.path === "test/cart.test.mjs" && check.modulePath === "src/cart.mjs"
+    && check.kind === "node_test" && check.profile === "node-single-module-v1" && check.image === nodeImage));
+  assert.ok(result.notes.some(note => note.includes("merge_base " + snapshot.merge_base + ": failed")));
+});
+
+test("missing runtime inputs remain explicit unavailable checks and invalid selectors never execute", async () => {
+  const snapshot: Snapshot = {base: "a".repeat(40), merge_base: "b".repeat(40), head: "c".repeat(40), changes: [],
+    read: async (ref, path) => ref === "merge_base" ? {kind: "missing"} : path === "src/cart.mjs"
+      ? {kind: "unavailable", reason: "Source read was unavailable."} : {kind: "text", text: "export {};"}};
+  const never = async () => {assert.fail("Unavailable source must not execute.");};
+  const result = await collectTestEvidence(snapshot, "test/cart.test.mjs", never, "src/cart.mjs");
+  assert.deepEqual(result.checks.map(check => check.status), ["unavailable", "unavailable"]);
+  assert.match(result.checks[0]!.detail, /test is absent/);
+  assert.match(result.checks[1]!.detail, /source module is unavailable/);
+  assert.deepEqual((await collectTestEvidence(snapshot, "cart.mjs", never)).checks, []);
+  assert.deepEqual((await collectTestEvidence(snapshot, "test/cart.test.mjs", never, "../cart.mjs")).checks, []);
 });
 
 test("the selected dependency and test use the same revision, including absent files", async () => {

@@ -106,7 +106,7 @@ test("signed mentions reach the runner, reconcile the PR pair and leave question
   assert.match(comments.get("summary")!.body, /DO NOT MERGE/);
   assert.match(comments.get("summary")!.body, /\d+\/10/);
   assert.match(comments.get("findings")!.body, /lint/);
-  assert.match(comments.get("summary")!.body + comments.get("findings")!.body, /file absent/);
+  assert.match(comments.get("findings")!.body, /head [a-f0-9]{40}: unavailable\. The selected test is absent at this revision/);
   assert.ok(comments.get("summary")!.body.includes(head));
   const pair = [...comments.entries()];
   await send(12, "@Perry --where is TAX_RATE?");
@@ -130,7 +130,7 @@ test("signed mentions reach the runner, reconcile the PR pair and leave question
   await send(15, "@Perry review");
   await work();
   assert.match(comments.get("findings")!.body, /runtime check was skipped/);
-  assert.doesNotMatch(comments.get("summary")!.body + comments.get("findings")!.body, /file absent/);
+  assert.doesNotMatch(comments.get("summary")!.body + comments.get("findings")!.body, /The selected test is absent/);
 });
 
 test("only operator-selected repository paths describe the runtime check", () => {

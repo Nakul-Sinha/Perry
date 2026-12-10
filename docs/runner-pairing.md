@@ -45,6 +45,8 @@ For an eligible native Claude login on the paired Linux/WSL device, choose `--cl
 
 Keep both workspace applications together when building or distributing Perry. The runner reuses the cache and assessment implementations from the matching control package. It has no database connection or GitHub comment-writing identity. The service releases a repository-scoped read grant after checking the request and lease.
 
+Upgrade control and runner together. Claim protocol version 2 requires a structured assessment for reviews and rejects older clients before assigning work or releasing a source grant. The service validates commit binding and regenerates both comments from the assessment. Existing text-only stored reviews retain their findings with provisional 0/10 readiness. An uncertain write is reconciled with its original body before that conservative update. Questions keep their separate answer format.
+
 Two control workers can process different PRs. Each PR retains its publication lock. Jobs have a 20-minute deadline, and leased work must renew every 15 seconds. A 90-second missed renewal makes the attempt stale. On a transient result-upload failure, the runner retries the same stored result within the attempt. Source or lease changes fence its result before publication.
 
 A stopped runner leaves work available until its deadline. Restart it with the same identity to continue polling. The service marks an expired assessment incomplete. Request a fresh review to try again. Shutdown aborts the active child and leaves the durable job available for recovery.

@@ -2,6 +2,8 @@
 
 The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Setup pages, protected full reports and complete merge-prerequisite evaluation remain in the execution plan.
 
+Reviews persist an immutable [structured assessment](assessment-contract.md). Scores and comments are derived from validated evidence and current GitHub facts, never recovered by parsing old Markdown. Text-only historical results keep their findings with provisional 0/10 readiness until a new review runs. Comment overflow preserves the complete assessment in storage and marks publication incomplete. Protected report access remains pending. Deploy matching control and runner versions; claim protocol 2 rejects older runners before assigning work.
+
 Automated tests simulate GitHub responses. Live private-installation acceptance is still tracked in [#6](https://github.com/Nakul-Sinha/Perry/issues/6); live Anthropic acceptance is separate in [#5](https://github.com/Nakul-Sinha/Perry/issues/5). Do not treat either as verified by the other.
 
 ## Supported requests
