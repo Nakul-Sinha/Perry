@@ -63,7 +63,7 @@ export async function readRepositoryPolicy(snapshot: Snapshot, limits: PolicyHos
     || !Number.isSafeInteger(minInterval) || minInterval < 300 || minInterval > 86400
     || !Number.isSafeInteger(maxInterval) || maxInterval < minInterval || maxInterval > 86400) throw new Error("Invalid host policy limits.");
   const source: RepositoryPolicyResult["source"] = {ref: "base", sha: sha.test(snapshot.base) ? snapshot.base : null, path: ".perry.yml"};
-  const proposedChange = snapshot.changes.some(change => change.path === source.path || change.previousPath === source.path);
+  const proposedChange = snapshot.changes.some(change => change.path === source.path || (!change.copied && change.previousPath === source.path));
   const defaults = (): RepositoryPolicy => ({version: 1,
     review: {profile: null, planningPaths: null, maxMinutes}, sync: {reconcileIntervalSeconds: minInterval, localCommitHints: false},
     execution: {profile: null, checks: [], experiments: [], networkPolicy: "none"}});

@@ -40,6 +40,21 @@ test("missing policy preserves approved planning defaults and the installed limi
   }
 });
 
+test("copying the policy preserves its activation while renaming or replacing it is proposed", async () => {
+  const cases: {change: Snapshot["changes"][number]; proposed: boolean}[] = [
+    {change: {path: "backup.yml", previousPath: ".perry.yml", copied: true, status: "added"}, proposed: false},
+    {change: {path: "backup.yml", previousPath: ".perry.yml", status: "added"}, proposed: true},
+    {change: {path: ".perry.yml", previousPath: "backup.yml", copied: true, status: "added"}, proposed: true},
+  ];
+  for (const {change, proposed} of cases) {
+    const {snapshot} = fixture("version: 1\n");
+    snapshot.changes = [change];
+    const result = await readRepositoryPolicy(snapshot);
+    assert.equal(result.state, "approved");
+    assert.equal(result.proposedChange, proposed);
+  }
+});
+
 test("only approved base policy can select plans, tighter budgets and capability requests", async () => {
   const {snapshot, reads} = fixture(`version: 1
 review:
