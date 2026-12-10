@@ -13,6 +13,7 @@ import { answerQuestion } from "./answer.ts";
 import { runPairCommand } from "./pair-cli.ts";
 import { runRemote } from "./remote-runner.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
+import { policyNotices, readRepositoryPolicy, startPolicyDeadline } from "./repository-policy.ts";
 
 const usage = [
   "Usage: pnpm review:local --repo <checkout-root> --base <full-commit-id> --head <full-commit-id>",
@@ -51,6 +52,8 @@ async function run(args: string[]) {
   let options;
   let selection;
   const stopped = new AbortController();
+  const startedAt = Date.now();
+  let clearDeadline = () => {};
   try {
     if (args[0] !== "review" && args[0] !== "ask") throw new Error();
     options = parseArgs({
@@ -76,21 +79,27 @@ async function run(args: string[]) {
   let input: ReportInput;
   let checks: CheckEvidence[] = [];
   const shutdown = () => stopped.abort();
-  if (selection?.preflight) {
-    process.once("SIGINT", shutdown);
-    process.once("SIGTERM", shutdown);
-  }
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   try {
-    await selection?.preflight?.();
     stopped.signal.throwIfAborted();
-    const acquired = await openSnapshot(options.repo, options.base, options.head);
+    const acquired = await openSnapshot(options.repo, options.base, options.head, stopped.signal);
     if (args[0] === "review" && (!snapshotSchema.safeParse({base: acquired.base, head: acquired.head, merge_base: acquired.merge_base, changes: acquired.changes}).success
       || new Set(acquired.changes.map(change => change.path)).size !== acquired.changes.length)) {
       throw new AssessmentError("Source acquisition exceeded the supported assessment inventory limits.");
     }
     snapshot = acquired;
+    const policy = await readRepositoryPolicy(snapshot, {maxReconcileIntervalSeconds: 86400});
+    const policyStatus = policyNotices(policy, !!options.test);
+    let policyGap = policyStatus.materialGap;
+    clearDeadline = startPolicyDeadline(policy, stopped, startedAt);
+    stopped.signal.throwIfAborted();
+    if (policy.state !== "invalid") await selection?.preflight?.();
+    stopped.signal.throwIfAborted();
     if (args[0] === "ask") {
-      const answer = await answerQuestion(snapshot, options.question!, selection?.model, selection?.connect);
+      let answer = policy.policy ? await answerQuestion(snapshot, options.question!, selection?.model, selection?.connect, policy.policy, stopped.signal)
+        : "## Perry answer\n\nThe approved repository policy is unavailable. No source or model answer was attempted.";
+      if (policyStatus.notes.length) answer += "\n\n" + policyStatus.notes.join("\n\n");
       stopped.signal.throwIfAborted();
       console.log(options.json ? JSON.stringify({answer}) : answer);
       return 0;
@@ -98,24 +107,34 @@ async function run(args: string[]) {
     const modulePaths = snapshot.changes.filter(change => change.path.endsWith(".mjs"));
     const otherPaths = snapshot.changes.filter(change => !change.path.endsWith(".mjs"));
     const manifest = await inspect({ ...snapshot, changes: otherPaths });
+    stopped.signal.throwIfAborted();
     const moduleSnapshot = { ...snapshot, changes: modulePaths };
     const modules = await inspectModules(moduleSnapshot);
+    stopped.signal.throwIfAborted();
     const imports = await inspectImports(snapshot);
+    stopped.signal.throwIfAborted();
     const coverage = [...manifest.coverage, ...modules.coverage];
     const checked = coverage.some(entry => entry.disposition === "checked");
     const findings = [...manifest.findings, ...modules.findings, ...imports.findings];
     const limitations = ["Local preview. Full application behavior, repository plans and live GitHub checks were not reviewed."];
     limitations.push(...manifest.limitations, ...modules.limitations, ...imports.limitations);
+    limitations.push(...policyStatus.notes);
+    if (policy.policy?.review.planningPaths && !selection) {
+      policyGap = true;
+      limitations.push("The approved custom planning context was not assessed by this source-only review.");
+    }
     if (!coverage.length) limitations.push("The merge base and head have identical tracked trees.");
     let assessment: ReportInput["assessment"] = "unassessed";
     if (!coverage.length) assessment = "completed";
     else if (checked || findings.length) assessment = "partial";
-    const runtime = options.test ? await collectTestEvidence(snapshot, options.test, undefined, options.module) : undefined;
+    const runtime = options.test && policy.state !== "invalid" ? await collectTestEvidence(snapshot, options.test, undefined, options.module, stopped.signal) : undefined;
+    stopped.signal.throwIfAborted();
     const checksRun = runtime?.notes;
     checks = runtime?.checks ?? [];
     if (runtime && !checks.length) limitations.push(...runtime.notes);
-    if (selection) {
-      const context = await collectContext(snapshot);
+    if (selection && policy.policy) {
+      const context = await collectContext(snapshot, policy.policy, stopped.signal);
+      policyGap ||= context.materialGap;
       const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof);
       stopped.signal.throwIfAborted();
       limitations[0] = "Local preview with bounded source and no live GitHub prerequisites.";
@@ -144,27 +163,28 @@ async function run(args: string[]) {
       }
     }
     input = {
-      snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: !!runtime && !checks.length},
-      assessment,
+      snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: policyGap || (!!runtime && !checks.length)},
+      assessment: policyGap && assessment === "completed" ? "partial" : assessment,
       inspection: { coverage, findings, changes: [...manifest.changes, ...modules.changes], limitations },
     };
     if (checksRun) input.checksRun = checksRun;
   } catch (error) {
     if (args[0] === "ask") {
-      const answer = "## Perry answer\n\n" + (stopped.signal.aborted ? "The native Claude request was cancelled."
+      const answer = "## Perry answer\n\n" + (stopped.signal.aborted ? "The request was cancelled or reached its approved deadline."
         : error instanceof NativeClaudeUnavailable ? error.message : "The authorized source snapshot was unavailable.");
       console.log(options.json ? JSON.stringify({answer}) : answer);
       return 1;
     }
     // Diagnostics expose only source acquisition or sanitized native failures.
-    const reason = stopped.signal.aborted ? "The native Claude review was cancelled."
+    const reason = stopped.signal.aborted ? "The review was cancelled or reached its approved deadline."
       : error instanceof NativeClaudeUnavailable || (!snapshot && error instanceof Error) ? error.message : "Local inspection could not finish.";
     input = {
       snapshot, readiness: localReadiness, assessment: stopped.signal.aborted ? "canceled" : "failed",
       inspection: { changes: [], findings: [], coverage: [], limitations: [reason] },
     };
   } finally {
-    if (selection?.preflight) {
+    if (args[0] === "ask") {
+      clearDeadline();
       process.removeListener("SIGINT", shutdown);
       process.removeListener("SIGTERM", shutdown);
     }
@@ -179,6 +199,14 @@ async function run(args: string[]) {
       limitations: ["Source evidence could not be assembled into the supported assessment contract. No current bug assessment is available."]}};
     assessment = await createAssessment(snapshot, input, {connection});
   }
+  if (stopped.signal.aborted && assessment.status !== "canceled") {
+    input = {snapshot, readiness: localReadiness, assessment: "canceled", inspection: {changes: [], findings: [], coverage: [],
+      limitations: ["The review was cancelled or reached its approved deadline."]}};
+    assessment = await createAssessment(snapshot, input, {connection});
+  }
+  clearDeadline();
+  process.removeListener("SIGINT", shutdown);
+  process.removeListener("SIGTERM", shutdown);
   const report = renderAssessment(assessment, input.readiness);
   const oversized = Buffer.byteLength(report.summary) > COMMENT_BUDGET_BYTES || Buffer.byteLength(report.findings) > COMMENT_BUDGET_BYTES;
   const display = oversized ? {

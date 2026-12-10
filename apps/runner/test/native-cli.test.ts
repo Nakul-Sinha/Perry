@@ -76,14 +76,14 @@ if(mode==='sleep') {
   return {root, bin, repo, log, pidFile, env, args: ["--repo", repo, "--base", base, "--head", head, "--claude-cli-model", model]};
 }
 
-test("public CLI accepts the native flag and rejects mixed billing routes", () => {
+test("public CLI accepts the native flag and rejects mixed billing routes", t => {
   const mixed = spawnSync(process.execPath, [entry, "review", "--repo", "unused", "--base", "a".repeat(40), "--head", "b".repeat(40),
     "--claude-cli-model", model, "--openai-model", "other-model"], {encoding: "utf8", timeout: 10_000, windowsHide: true});
   assert.equal(mixed.status, 2);
   assert.match(mixed.stderr, /claude-cli-model/);
   if (process.platform !== "linux") {
-    const child = spawnSync(process.execPath, [entry, "review", "--json", "--repo", "unused", "--base", "a".repeat(40), "--head", "b".repeat(40),
-      "--claude-cli-model", model], {encoding: "utf8", timeout: 10_000, windowsHide: true});
+    const f = fixture(t);
+    const child = spawnSync(process.execPath, [entry, "review", "--json", ...f.args], {encoding: "utf8", timeout: 10_000, windowsHide: true});
     assert.equal(child.status, 1);
     const report = JSON.parse(child.stdout);
     assert.equal(report.score, 0);

@@ -48,7 +48,8 @@ interface CommandResult { code: number | null; timedOut: boolean; output: string
 
 // Query output is small and bounded. Source-controlled test output is discarded
 // at the OS boundary, so it cannot grow a transcript or enter reports.
-function podman(args: string[], timeout: number, source?: string): Promise<CommandResult> {
+function podman(args: string[], timeout: number, source?: string, signal?: AbortSignal): Promise<CommandResult> {
+  signal?.throwIfAborted();
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH };
   for (const name of ["HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
     if (process.env[name]) env[name] = process.env[name];
@@ -60,6 +61,8 @@ function podman(args: string[], timeout: number, source?: string): Promise<Comma
     let size = 0;
     let output = "";
     let timedOut = false;
+    const abort = () => child.kill("SIGKILL");
+    signal?.addEventListener("abort", abort, {once: true});
     const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeout);
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
@@ -71,6 +74,7 @@ function podman(args: string[], timeout: number, source?: string): Promise<Comma
     child.stdin?.end(source);
     const finish = (code: number | null) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       resolve({ code, timedOut, output: output.trim() });
     };
     child.once("error", () => finish(null));
@@ -114,7 +118,8 @@ export function checkProfile(name: string, image: string, timeoutMs: number, mod
 }
 
 /** Run the selected committed test, optionally with one committed module. */
-export async function runSandboxCheck(source: string, image: string, timeoutMs = 10000, moduleCheck?: ModuleCheck): Promise<SandboxResult> {
+export async function runSandboxCheck(source: string, image: string, timeoutMs = 10000, moduleCheck?: ModuleCheck, signal?: AbortSignal): Promise<SandboxResult> {
+  signal?.throwIfAborted();
   if (moduleCheck && (!safeModulePath(moduleCheck.testPath) || !safeModulePath(moduleCheck.modulePath)
     || !moduleCheck.testPath.endsWith(".test.mjs") || moduleCheck.testPath === moduleCheck.modulePath
     || moduleCheck.testPath.startsWith(moduleCheck.modulePath + "/") || moduleCheck.modulePath.startsWith(moduleCheck.testPath + "/")
@@ -123,7 +128,8 @@ export async function runSandboxCheck(source: string, image: string, timeoutMs =
   }
   const invalid = validateCheck(source, image, timeoutMs);
   if (invalid) return invalid;
-  const info = await podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.CgroupsVersion}}"], 10000);
+  const info = await podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.CgroupsVersion}}"], 10000, undefined, signal);
+  signal?.throwIfAborted();
   if (info.code !== 0 || info.output !== "true v2") {
     return unavailable("Rootless local Podman with cgroup v2 is required.");
   }
@@ -131,10 +137,12 @@ export async function runSandboxCheck(source: string, image: string, timeoutMs =
   const create = checkProfile(name, image, timeoutMs, moduleCheck);
   let result = unavailable("Podman could not create the check with the pinned image and required limits.");
   try {
-    const created = await podman(create, 15000);
+    const created = await podman(create, 15000, undefined, signal);
+    signal?.throwIfAborted();
     if (created.code === 0) {
       const input = moduleCheck ? JSON.stringify([source, moduleCheck.moduleSource]) : source;
-      const run = await podman(["start", "--attach", "--interactive", name], timeoutMs, input);
+      const run = await podman(["start", "--attach", "--interactive", name], timeoutMs, input, signal);
+      signal?.throwIfAborted();
       if (run.timedOut) result = { status: "timed_out", detail: "The check exceeded its wall-clock deadline." };
       else if (run.code === 0) result = { status: "passed", detail: "The isolated Node test process exited successfully." };
       else if (run.code === 1) result = { status: "failed", detail: "The isolated Node test process exited with a failure." };

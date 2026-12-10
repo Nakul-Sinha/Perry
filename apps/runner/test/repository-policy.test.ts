@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import type { BlobRead, Snapshot } from "../src/contracts.ts";
-import { isPlanningPath, readRepositoryPolicy } from "../src/repository-policy.ts";
+import { isPlanningPath, policyNotices, readRepositoryPolicy, startPolicyDeadline } from "../src/repository-policy.ts";
 import { openSnapshot } from "../src/snapshot.ts";
 
 const base = "1".repeat(40), head = "2".repeat(40);
@@ -20,6 +20,45 @@ function fixture(content: string | BlobRead, changed = false) {
     }};
   return {snapshot, reads};
 }
+
+test("capability requests are material gaps unless the fixed check is host-selected", async () => {
+  const fixed = await readRepositoryPolicy(fixture("version: 1\nexecution: {profile: node-single-module-v1, checks: [unit]}\n").snapshot);
+  assert.equal(policyNotices(fixed, true).materialGap, false);
+  assert.equal(policyNotices(fixed, false).materialGap, true);
+  const broad = await readRepositoryPolicy(fixture("version: 1\nreview: {profile: typescript-web}\nexecution: {profile: perry-node-web-v1, checks: [typecheck], experiments: [api], network_policy: private-fixture-only}\nsync: {reconcile_interval_seconds: 600, local_commit_hints: true}\n").snapshot,
+    {maxReconcileIntervalSeconds: 86400});
+  assert.equal(broad.state, "approved");
+  const status = policyNotices(broad, true);
+  assert.equal(status.materialGap, true);
+  for (const expected of [/review profile/, /execution profile/, /requested checks/, /experiments/, /networkless/, /synchronization/]) {
+    assert.match(status.notes.join(" "), expected);
+  }
+  assert.deepEqual(policyNotices(await readRepositoryPolicy(fixture({kind: "missing"}).snapshot)), {notes: [], materialGap: false});
+});
+
+test("the approved deadline includes elapsed work, cancels once and disposes its timer", async t => {
+  const result = await readRepositoryPolicy(fixture("version: 1\nreview: {max_minutes: 1}\n").snapshot);
+  t.mock.timers.enable({apis: ["Date", "setTimeout"], now: 100_000});
+  const stopped = new AbortController();
+  const dispose = startPolicyDeadline(result, stopped, 80_000);
+  t.mock.timers.tick(39_999);
+  assert.equal(stopped.signal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(stopped.signal.aborted, true);
+  dispose();
+  const clean = new AbortController();
+  const cancelTimer = startPolicyDeadline(result, clean, Date.now());
+  cancelTimer();
+  t.mock.timers.tick(60_001);
+  assert.equal(clean.signal.aborted, false);
+  const expired = new AbortController();
+  startPolicyDeadline(result, expired, Date.now() - 60_001);
+  assert.equal(expired.signal.aborted, true);
+  const defaultResult = await readRepositoryPolicy(fixture({kind: "missing"}).snapshot);
+  startPolicyDeadline(defaultResult, clean, 0);
+  t.mock.timers.tick(1_200_001);
+  assert.equal(clean.signal.aborted, false);
+});
 
 test("missing policy preserves approved planning defaults and the installed limits", async () => {
   const {snapshot, reads} = fixture({kind: "missing"});

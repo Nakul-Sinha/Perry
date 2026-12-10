@@ -1,14 +1,15 @@
 import { posix } from "node:path";
 import type { Revision, Snapshot } from "./contracts.ts";
 import { verifyAddedSources, type ContextFile } from "./model-review.ts";
+import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 
 const code = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
 const plan = /^(?:docs\/(?:plans?\/|adr\/)[^/]+|docs\/(?:plan|project idea)|(?:plan|project idea))\.md$/i;
 const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)/i;
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/;
 
-export function questionPath(path: string): boolean {
-  return !excluded.test(path) && (code.test(path) || plan.test(path) || /(?:^|\/)README\.md$/i.test(path));
+export function questionPath(path: string, policy?: RepositoryPolicy): boolean {
+  return !excluded.test(path) && (code.test(path) || (policy ? isPlanningPath(path, policy) : plan.test(path)) || /(?:^|\/)README\.md$/i.test(path));
 }
 export function containsSensitiveText(text: string): boolean { return sensitive.test(text); }
 
@@ -45,29 +46,33 @@ function localTarget(path: string, specifier: string, inventory: Set<string>): s
   return alternatives.find(name => inventory.has(name) && code.test(name) && !excluded.test(name));
 }
 
-export async function collectContext(snapshot: Snapshot) {
+export async function collectContext(snapshot: Snapshot, policy?: RepositoryPolicy, signal?: AbortSignal) {
+  const planningPath = (path: string) => policy ? isPlanningPath(path, policy) : plan.test(path);
   const files: ContextFile[] = [];
   const paths = new Set<string>();
   const limitations = new Set<string>();
   const textCache = new Map<string, string | null>();
+  let planningGap = false;
   let remaining = 48 * 1024;
   async function read(ref: Revision, path: string): Promise<string | null> {
+    signal?.throwIfAborted();
     const key = ref + ":" + path;
     if (textCache.has(key)) return textCache.get(key)!;
     let text: string | null = null;
     try {
       const blob = await snapshot.read(ref, path);
+      signal?.throwIfAborted();
       if (blob.kind !== "text") limitations.add("Some source context was unavailable at its pinned revision.");
       else if (Buffer.byteLength(blob.text) > 12 * 1024 || sensitive.test(blob.text)) {
         limitations.add("Some source was withheld by the size or sensitive-content filter.");
       } else text = blob.text;
-    } catch { limitations.add("Some source context was unavailable at its pinned revision."); }
+    } catch { signal?.throwIfAborted(); limitations.add("Some source context was unavailable at its pinned revision."); }
     textCache.set(key, text);
     return text;
   }
   async function add(ref: Revision, path: string, changed: boolean) {
     const key = ref + ":" + path;
-    if (paths.has(key) || excluded.test(path) || !(code.test(path) || plan.test(path))) return;
+    if (paths.has(key) || excluded.test(path) || !(code.test(path) || planningPath(path))) return;
     paths.add(key);
     if (files.length >= 24 || remaining <= 0) {
       limitations.add("Some files exceeded the model context budget.");
@@ -94,9 +99,16 @@ export async function collectContext(snapshot: Snapshot) {
   try {
     if (!snapshot.listPaths) throw new Error("Missing source inventory.");
     const approved = await snapshot.listPaths("base");
-    const plans = approved.filter(name => plan.test(name) && !excluded.test(name)).sort();
-    if (plans.length > 4) limitations.add("Some approved plans exceeded the four-plan context limit.");
-    for (const path of plans.slice(0, 4)) await add("base", path, false);
+    const plans = approved.filter(name => planningPath(name) && !excluded.test(name)).sort();
+    if (!plans.length && policy?.review.planningPaths) {
+      planningGap = true;
+      limitations.add("The approved planning selectors matched no available base documents.");
+    }
+    if (plans.length > 4) {planningGap = true; limitations.add("Some approved plans exceeded the four-plan context limit.");}
+    for (const path of plans.slice(0, 4)) {
+      await add("base", path, false);
+      if (!files.some(file => file.ref === "base" && file.path === path)) planningGap = true;
+    }
     const head = new Set((await snapshot.listPaths("head")).filter(path => code.test(path) && !excluded.test(path)));
     const seeds = files.filter(file => file.changed);
     if (seeds.length && remaining > 0 && files.length < 24) {
@@ -139,11 +151,14 @@ export async function collectContext(snapshot: Snapshot) {
       }
     }
   } catch {
+    signal?.throwIfAborted();
+    planningGap = true;
     limitations.add("The repository inventory was unavailable for related source or approved plans.");
   }
   limitations.add("Model context is limited to 24 files and 48 KiB, including six changed paths, four base plans and three local relationship hops.");
   limitations.add("Symbol and import selection is heuristic; module aliases, dynamic imports, dynamic dispatch and recent Git history are not resolved.");
   const additions = await verifyAddedSources(snapshot, files);
+  signal?.throwIfAborted();
   for (const gap of additions.limitations) limitations.add(gap);
   if (snapshot.changes.some(change => change.status === "added")) {
     limitations.add("Exact copies and detected renames are not verified additions. Modified copies and moved logic still require independent introduction evidence.");
@@ -151,5 +166,5 @@ export async function collectContext(snapshot: Snapshot) {
   if (snapshot.changes.some(change => change.status === "deleted")) {
     limitations.add("Model findings for deleted source are not supported by the current head-citation contract.");
   }
-  return { files, limitations: [...limitations], addedProof: additions.proof };
+  return { files, limitations: [...limitations], addedProof: additions.proof, materialGap: planningGap };
 }

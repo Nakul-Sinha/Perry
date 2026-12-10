@@ -110,7 +110,7 @@ export async function readRepositoryPolicy(snapshot: Snapshot, limits: PolicyHos
     policy.execution.networkPolicy = execution.network_policy === "private-fixture-only" ? "private-fixture-only" : "none";
     const limitations: string[] = [];
     if (policy.review.profile && policy.review.profile !== "typescript-web") limitations.push("The approved policy requests an unavailable review profile.");
-    if (policy.execution.profile && policy.execution.profile !== "perry-node-web-v1") limitations.push("The approved policy requests an unavailable execution profile.");
+    if (policy.execution.profile && !["perry-node-web-v1", "node-single-module-v1"].includes(policy.execution.profile)) limitations.push("The approved policy requests an unavailable execution profile.");
     if (policy.execution.checks.some(check => !["typecheck", "unit"].includes(check))) limitations.push("The approved policy requests an unavailable check selector.");
     if (policy.execution.experiments.some(experiment => !["api", "browser"].includes(experiment))) limitations.push("The approved policy requests an unavailable experiment selector.");
     return result("approved", policy, limitations);
@@ -123,4 +123,35 @@ export function isPlanningPath(path: string, policy: RepositoryPolicy): boolean 
   if (patterns === null) return legacyPlan.test(path);
   return patterns.length <= 16 && patterns.every(pattern => safePlanningPath(pattern, true))
     && patterns.some(pattern => posix.matchesGlob(path, pattern));
+}
+
+// Requests never become commands or grant capabilities. Only the existing
+// host-selected, networkless Node check can satisfy the unit selector.
+export function policyNotices(result: RepositoryPolicyResult, hasHostTest = false): {notes: string[]; materialGap: boolean} {
+  const notes = [...result.limitations];
+  let materialGap = result.state === "invalid" || result.limitations.length > 0;
+  const gap = (note: string) => {notes.push(note); materialGap = true;};
+  if (result.state !== "default") notes.push("Repository policy: base " + result.source.sha + " .perry.yml (" + result.state + ").");
+  if (result.proposedChange) notes.push("Head changes to repository policy are proposed only and do not change this run's approved policy.");
+  const policy = result.policy;
+  if (policy && result.state === "approved") {
+    if (policy.review.profile) gap("The requested review profile is not implemented; the bounded default review is used.");
+    if (policy.execution.profile && (policy.execution.profile !== "node-single-module-v1" || !hasHostTest)) {
+      gap("The requested execution profile is unavailable. Repository configuration cannot select host commands.");
+    }
+    if (policy.execution.checks.some(check => check !== "unit" || !hasHostTest)) gap("Some requested checks are unavailable in the host-selected Node check.");
+    if (policy.execution.experiments.length) gap("Requested repository experiments are not implemented.");
+    if (policy.execution.networkPolicy !== "none") gap("The requested network policy is unavailable; execution remains networkless.");
+    if (policy.sync.localCommitHints || policy.sync.reconcileIntervalSeconds !== 300) gap("Requested repository synchronization settings are not implemented by this runner.");
+  }
+  return {notes: [...new Set(notes)], materialGap};
+}
+
+export function startPolicyDeadline(result: RepositoryPolicyResult, controller: AbortController, startedAt: number): () => void {
+  if (result.state !== "approved" || !result.policy) return () => {};
+  const remaining = result.policy.review.maxMinutes * 60_000 - (Date.now() - startedAt);
+  const cancel = () => controller.abort(new Error("The approved repository deadline was reached."));
+  if (remaining <= 0) {cancel(); return () => {};}
+  const timer = setTimeout(cancel, remaining);
+  return () => clearTimeout(timer);
 }
