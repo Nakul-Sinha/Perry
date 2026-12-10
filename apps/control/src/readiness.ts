@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import type { Octokit } from "@octokit/rest";
 import type { MentionRequest } from "./intake.ts";
 import type { Refs } from "./worker.ts";
+import type { CodeAssessment } from "@perry/review";
+import { legacySummary, renderReview } from "./review-result.ts";
 
 export interface ReadinessObservation {
   base: string;
@@ -32,30 +34,14 @@ export function unavailableReadiness(refs: Refs): ReadinessObservation {
 export interface ReadinessRevision {
   facts: ReadinessObservation;
   summary: string;
+  sourceVersion?: "1.0" | "legacy";
 }
 
-// The current runner only publishes text reports. Live facts may tighten that
-// assessment, but cannot establish completed source coverage or promote MERGE.
-export function reviseReadiness(summary: string, facts: ReadinessObservation): ReadinessRevision {
-  const rating = /^(?:\*\*)?(HOLD|DO NOT MERGE|MERGE) \| (10|[0-9])\/10(?: merge readiness)?(?: \(provisional\))?(?:\*\*)?$/m;
-  const original = rating.exec(summary);
-  let score = original ? Math.min(Number(original[2]), 7) : 0;
-  let decision = original?.[1] === "DO NOT MERGE" ? "DO NOT MERGE" : "HOLD";
-  const invalid = facts.freshness === "stale" || !original;
-  if (invalid) { score = 0; decision = "HOLD"; }
-  else if (!(original[1] === "HOLD" && score === 0) && (facts.checks === "failed" || facts.mergeability === "conflicts")) {
-    decision = "DO NOT MERGE"; score = Math.min(score, 4);
-  }
-  const header = `**${decision} | ${score}/10 merge readiness (provisional)**`;
-  let rendered = original ? summary.replace(rating, header) : "## Perry review\n\n" + header + "\n\nThe source assessment could not be verified.";
-  // The source report's GitHub facts were unknown when it was produced. Keep
-  // its source deductions and coverage, and replace only those old live facts.
-  const paragraphs = rendered.split("\n\n");
-  if (paragraphs[0] === "## Perry review" && paragraphs[1] === header && paragraphs[2]?.endsWith(".")) {
-    const reasons = paragraphs[2].slice(0, -1).split(", ").filter(reason => !/^(?:GitHub mergeability unknown|required checks (?:unknown|pending)|merge prerequisites (?:unknown|unsatisfied|satisfied)|freshness unknown)$/.test(reason));
-    paragraphs[2] = reasons.length ? reasons.join(", ") + "." : "GitHub readiness is recorded below.";
-  }
-  rendered = paragraphs.join("\n\n").replace(/^(Coverage: \d+\/\d+ changed paths checked\.) GitHub required checks: (?:failed|pending|passed|not required|unknown)\.$/m, "$1");
+// Readiness is recalculated from validated source facts. Historical Markdown
+// remains evidence to retain, and cannot establish a current source assessment.
+export function reviseReadiness(assessment: CodeAssessment | null, facts: ReadinessObservation): ReadinessRevision {
+  let rendered = assessment ? renderReview(assessment, {freshness: facts.freshness, mergeability: facts.mergeability,
+    checks: facts.checks, prerequisites: facts.prerequisites, unresolvedMaterialRisk: assessment.unresolvedMaterialRisk}).summary : legacySummary();
   const checkRef = facts.checkSha ? ` at \`${facts.checkSha}\`` : "";
   const observed = `GitHub observed ${facts.observedAt}: required checks ${facts.checks.replace("_", " ")}${checkRef}; mergeability ${facts.mergeability}; prerequisites ${facts.prerequisites}; freshness ${facts.freshness}.`;
   const limitations = facts.limitations.join(" ");
@@ -63,7 +49,7 @@ export function reviseReadiness(summary: string, facts: ReadinessObservation): R
   if (Buffer.byteLength(rendered) > 58_000) {
     rendered = "## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\nThe readiness summary exceeds the comment budget. Publication is incomplete.";
   }
-  return {facts, summary: rendered};
+  return {facts, summary: rendered, sourceVersion: assessment ? "1.0" : "legacy"};
 }
 
 const sha = /^[a-f0-9]{40}$/;

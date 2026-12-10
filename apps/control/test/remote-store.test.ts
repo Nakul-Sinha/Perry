@@ -7,11 +7,12 @@ import type { MentionRequest } from "../src/intake.ts";
 import { PairingStore, type RunnerScope } from "../src/pairing-store.ts";
 import { RemoteStore } from "../src/remote-store.ts";
 import type { Bodies } from "../src/worker.ts";
+import { remoteFixture } from "./support/assessment.ts";
+import { renderReview } from "../src/review-result.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 const refs = {base: "1".repeat(40), head: "2".repeat(40), sameRepository: false};
-const review = {summary: "## Perry review\n\n**HOLD | 4/10 merge readiness (provisional)**\n\nA concise review.",
-  findings: "## Bugs and suggested fixes\n\nA concrete fix."};
+const review = remoteFixture(refs);
 const answer = {answer: "## Perry answer\n\nSee the checked source."};
 function request(scope: RunnerScope): MentionRequest {
   return {...scope, owner: "sample", repo: "project", number: 9, commentId: "1234",
@@ -107,12 +108,12 @@ test("PostgreSQL scoped remote assessment leases", {skip: !connectionString}, as
     assert.equal(await other.result(id), null);
     assert.equal(await other.complete(scope, row.runner_id, id, claim.leaseToken, review), true);
     assert.equal(await store.complete(scope, row.runner_id, id, claim.leaseToken, review), true);
-    assert.equal(await store.complete(scope, row.runner_id, id, claim.leaseToken, {...review, summary: review.summary + " Changed."}), false);
+    assert.equal(await store.complete(scope, row.runner_id, id, claim.leaseToken, {...review, assessment: {...review.assessment, reason: "Changed result."}}), false);
     assert.equal(await store.complete(scope, wrong, id, claim.leaseToken, review), false);
     assert.equal(await store.complete(scope, row.runner_id, id, "B".repeat(43), review), false);
     assert.equal(await store.heartbeat(scope, row.runner_id, id, claim.leaseToken), false);
     await store.cancel(id);
-    assert.deepEqual(await other.result(id), review);
+    assert.deepEqual(await other.result(id), renderReview(review.assessment));
     assert.equal(await other.claim(scope, wrong), null);
     await pairs.revoke(scope, row.runner_id);
     assert.equal(await store.complete(scope, row.runner_id, id, claim.leaseToken, review), false);
@@ -210,12 +211,11 @@ test("PostgreSQL scoped remote assessment leases", {skip: !connectionString}, as
     assert.ok(second);
     assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, answer), false);
     assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, {summary: "only one"} as Bodies), false);
-    const submit = (summary: string) => store.complete(scope, runner, reviewId, second.leaseToken, {...review, summary});
-    for (const summary of [review.summary.replace("HOLD", "MERGE"), review.summary.replace("4/10", "11/10"),
-      review.summary.replace("4/10 ", ""), review.summary.replace("## Perry review", "## Another review"),
-      review.summary + "\n**MERGE | 10/10 merge readiness**"]) assert.equal(await submit(summary), false);
-    assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, {...review, findings: "No findings heading."}), false);
-    assert.equal(await submit(review.summary.replace("HOLD | 4", "DO NOT MERGE | 10").replace(" (provisional)", "")), true);
+    for (const value of [{summary: "MERGE | 10/10", findings: "none"}, {...review, summary: "extra authority"},
+      {assessment: {...review.assessment, schemaVersion: "invalid"}},
+      {assessment: {...review.assessment, snapshot: {...review.assessment.snapshot, head: "9".repeat(40)}}},
+      {assessment: {...review.assessment, coverage: []}}]) assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, value), false);
+    assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, review), true);
   });
 
   await t.test("cancellation fences pending and already leased attempts and survives replay", async () => {
@@ -268,7 +268,7 @@ test("PostgreSQL scoped remote assessment leases", {skip: !connectionString}, as
     assert.ok(done);
     assert.equal(await other.complete(scope, runner, completed, done.leaseToken, review), true);
     await pastDeadline(completed);
-    assert.deepEqual(await other.result(completed), review);
+    assert.deepEqual(await other.result(completed), renderReview(review.assessment));
     assert.equal(await store.complete(scope, runner, completed, done.leaseToken, review), true);
     assert.equal(await store.heartbeat(scope, runner, completed, done.leaseToken), false);
   });

@@ -7,6 +7,7 @@ import type { MentionRequest } from "../src/intake.ts";
 import { unavailableReadiness, type ReadinessObservation } from "../src/readiness.ts";
 import { Store } from "../src/store.ts";
 import { checkReview, processMention, type Observation } from "../src/worker.ts";
+import { reviewFixture } from "./support/assessment.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 
@@ -31,7 +32,7 @@ test("durable readiness revisions recover lost writes and refresh CI without sou
   let runs=0, loseReceipt=false;
   const writes:string[]=[];
   const comments=new Map<CommentSlot,{id:string;body:string}>();
-  const source="## Perry review\n\n**HOLD | 7/10 merge readiness (provisional)**\n\nGitHub mergeability unknown, required checks unknown, merge prerequisites unknown.\n\nCoverage: 1/1 changed paths checked. GitHub required checks: unknown.";
+  const source=reviewFixture(refs);
   const github={
     async authorize(r:MentionRequest) { return r.commentId!=="14"; },
     async refs() { return refs; },
@@ -57,7 +58,7 @@ test("durable readiness revisions recover lost writes and refresh CI without sou
       comments.set(slot,{id,body:"stale"}); writes.push(slot);
     },
   };
-  const evaluate=async()=>{runs++;return {summary:source,findings:"## Bugs and suggested fixes\n\nNo verified bugs found within the reviewed scope."};};
+  const evaluate=async()=>{runs++;return source;};
   const process=(worker:Store)=>worker.workOne((r,job)=>processMention(r,job,github,evaluate),scope);
   const due=()=>pool.query("UPDATE perry_review_watches SET due_at=now()");
   const poll=(worker:Store)=>worker.pollOne(scope,watch=>checkReview(watch,github));
@@ -66,7 +67,7 @@ test("durable readiness revisions recover lost writes and refresh CI without sou
   assert.equal(runs,1);
   assert.equal(comments.size,2);
   const baseline=(await pool.query("SELECT result FROM perry_mentions WHERE comment_id='13'")).rows[0].result;
-  assert.equal(baseline.bodies.summary,source);
+  assert.equal(baseline.bodies.summary,source.summary);
   const initialWrites=writes.length;
   await due(); await poll(store);
   assert.equal(writes.length,initialWrites);
@@ -92,7 +93,7 @@ test("durable readiness revisions recover lost writes and refresh CI without sou
 
   facts={...facts,checks:"passed",mergeability:"clean",prerequisites:"satisfied",fingerprint:"passed",observedAt:"2026-11-17T01:00:00.000Z"};
   await due(); await poll(restarted);
-  assert.match(comments.get("summary")!.body,/HOLD \| 7\/10/);
+  assert.match(comments.get("summary")!.body,/MERGE \| 10\/10/);
   assert.match(comments.get("summary")!.body,/required checks passed/);
   assert.equal(runs,1);
   const afterRecovery=writes.length;
@@ -109,4 +110,31 @@ test("durable readiness revisions recover lost writes and refresh CI without sou
   assert.equal(comments.get("findings")!.body,"stale");
   assert.equal(runs,1);
   assert.equal((await pool.query("SELECT due_at FROM perry_review_watches")).rows[0].due_at,null);
+
+  // Simulate a pre-upgrade immutable text result and an already accepted,
+  // unconfirmed summary edit. Reconcile its exact body before downgrading it.
+  const legacy = {summary:"## Perry review\n\n**MERGE | 10/10 merge readiness**",findings:"Historical evidence and suggested repair."};
+  const legacyRequest = {...request, commentId:"15"};
+  await store.accept("legacy-fixture",legacyRequest);
+  await store.workOne(async (_request,job)=>{await job.saveResult({refs,bodies:legacy});return refs;},scope);
+  observed={...refs,closed:false};
+  const oldRevision={facts,summary:"## Perry review\n\n**HOLD | 7/10 merge readiness (provisional)**"};
+  const exact=oldRevision.summary+"\n\nRequested base `"+refs.base+"`, head `"+refs.head+"`.";
+  comments.set("summary",{id:"500",body:exact});
+  comments.set("findings",{id:"501",body:legacy.findings});
+  await pool.query("UPDATE perry_review_watches SET readiness=$1::jsonb,pending_readiness=$1::jsonb,due_at=now()",[JSON.stringify(oldRevision)]);
+  const attempts:string[]=[];
+  const refresh=github.refreshSummary.bind(github);
+  github.refreshSummary=async(r,id,reviewed,body)=>{attempts.push(body);return refresh(r,id,reviewed,body);};
+  await poll(restarted);
+  assert.equal(attempts[0],exact);
+  assert.match(attempts[1]!,/HOLD \| 0\/10/);
+  assert.equal(comments.get("findings")!.body,legacy.findings);
+  assert.deepEqual((await pool.query("SELECT result FROM perry_mentions WHERE comment_id='15'")).rows[0].result,{refs,bodies:legacy});
+  const migrated=(await pool.query("SELECT readiness,pending_readiness FROM perry_review_watches")).rows[0];
+  assert.equal(migrated.readiness.sourceVersion,"legacy");
+  assert.equal(migrated.pending_readiness,null);
+  await due(); await poll(restarted);
+  assert.equal(attempts.length,2);
+  assert.equal(runs,1);
 });

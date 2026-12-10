@@ -1,0 +1,44 @@
+# Structured review assessments
+
+`@perry/review` defines the shared data boundary, deterministic readiness rubric and safe Markdown renderer. It contains no Git acquisition, provider, account, filesystem or publication operations. Its package exports compiled JavaScript and declarations from `dist/`; consumers build this workspace dependency before using it.
+
+## Public API
+
+- `parseAssessment(value, expected?)` decodes unknown data, applies semantic checks and returns a `CodeAssessment`. `expected` can bind base/head/merge-base and the known changed-path inventory.
+- `calculateReadiness(assessment, facts)` computes the numeric score, recommendation, provisional state, reason and rubric version from structured data. Facts default to unknown.
+- `renderAssessment(assessment, facts)` renders the full summary and findings, including every accepted finding. It does not truncate a long finding list to fit a comment.
+- `renderReport(legacyInput)` preserves the trusted local preview API during integration. It does not convert stored Markdown into structured evidence or current readiness.
+
+Application callers must decode untrusted data with `parseAssessment`. The exported Zod schemas provide the wire shape and derived TypeScript types; semantic source and coverage checks are performed by that decoding function as well.
+
+## Immutable source assessment
+
+Version `1.0` stores flat `status` and `reason`, a pinned `snapshot` with `base`, `head`, `merge_base` and change inventory, technical changes, accepted findings, per-file coverage, source manifests, structured checks, limitations, unresolved material risk and provenance.
+
+Each changed path has exactly one coverage disposition and reason. Incomplete coverage has a material gap. Completed status cannot coexist with a material gap or unresolved risk, and a nonempty inventory cannot become completed when every path was excluded. Checked paths alone never promote partial status to completed.
+
+Findings retain their root cause ID, title, severity, trigger, impact, suggested fix and evidence. Evidence spans have `ref`, `sha`, `path`, `line` and `endLine`. The current engine accepts head evidence only, including an unchanged importer affected by a changed provider. Every cited span must match a unique source record and fit its declared line count. No changed inventory means no introduced finding. Current supported verification is `static_supported`, and suggested fixes remain `suggested_not_run`; execution-backed findings or tested fixes need a later explicit evidence extension.
+
+The source factory must derive inventory, source records and line counts from actual pinned reads. Wire validation checks their consistency; it does not prove that a compromised runner honestly read source. Source manifest records contain refs, paths and line counts rather than raw source. Renames and exact copies preserve origin metadata, and a copy cannot silently become a rename or a fresh addition.
+
+The current check shape records an isolated Node test's revision, SHA, test path, optional module path, pinned image, profile, status and detail. A failed, timed-out or unavailable selected head check is unresolved runtime risk, even if a producer omits that flag. It prevents completed status and caps readiness at provisional HOLD without inventing a new bug. A failed baseline followed by a passing head does not create that blocker. The contract does not infer a suggested repair from a passing check or a check duration that was never measured.
+
+Provenance records known engine/profile/prompt/procedure/tool versions and the selected backend. Requested model and actual observed model remain separate; unknown actual model, usage, prompt or procedure values are null. Partial token counts do not imply complete account consumption or a dollar cost. Static mode cannot claim model or token usage.
+
+## Readiness and legacy results
+
+GitHub readiness remains separate mutable data. A same-commit CI change can recompute readiness and render the immutable assessment without repeating inference. Unknown prerequisites prevent MERGE. Partial coverage caps the score at 4, material findings remain blockers, and failed, canceled, stale or unassessed reviews stay provisional `HOLD | 0/10`. Unassessed pinned source may still show factual technical changes; stale and failed summaries suppress those changes.
+
+Legacy text-only stored results have no proven structured coverage. A controller must retain historical findings and uncertain write receipts without inferring completed review status from Markdown. The trusted preview bridge is not a migration function for those records. Installation, repository, request and publication binding belong to the authorized controller and are deliberately absent from runner-selected assessment fields.
+
+## Bounds and output
+
+Canonical assessments are bounded to 8 MiB, 8192 accepted findings, 256 changed paths and 8192 source records. Limits are exported for consistent CLI, HTTP and persistence handling. Overflow is rejected with a constant diagnostic; no accepted finding is silently sliced off. Parse diagnostics contain no raw values from rejected input.
+
+The renderer returns complete text. Publication still needs its own comment budget and protected overflow report handling. A controller must persist the validated assessment before shortening a publication and must mark incomplete access honestly. Display strings are escaped as literal source data, including mentions, links, HTML, backticks and control characters.
+
+## Verification
+
+The package tests exercise full JSON round trips and rendering of 8192 findings, mismatched refs, missing or duplicate coverage, head-only bounded spans, unchanged importer evidence, copy metadata, unsupported proof claims, null acquisition failures, usage ambiguity, constant diagnostics, readiness recovery, stale/failed suppression and Markdown escaping. They use synthetic source records and do not establish live provider or review-quality acceptance.
+
+Schema implementation uses [Zod's runtime schema API](https://zod.dev/api) with TypeScript types inferred from those schemas. Application integration and release acceptance are tracked in the [V1 execution plan](v1-execution-plan.md).

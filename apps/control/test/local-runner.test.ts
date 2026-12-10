@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import type { MentionRequest } from "../src/intake.ts";
 import { approvedCheck, approvedModel, runLocal } from "../src/local-runner.ts";
+import { assessmentFixture } from "./support/assessment.ts";
 
 const request: MentionRequest = {
   installationId: "101", repoId: "202", owner: "example", repo: "demo", number: 1,
@@ -29,7 +30,14 @@ function capture(response: unknown) {
   const execute = ((_file: string, args: string[], options: ExecFileOptions,
     callback: (error: null, output: string) => void) => {
     call = {args, options};
-    callback(null, JSON.stringify(response));
+    let result = response;
+    if (response && typeof response === "object" && "summary" in response && !("assessment" in response)) {
+      const assessment = assessmentFixture(refs);
+      const route = [...modelCases, {flag: "--claude-cli-model", provider: "claude-cli"} as const].find(item => args.includes(item.flag));
+      if (route) {assessment.provenance.backend = route.provider; assessment.provenance.requestedModel = args[args.indexOf(route.flag) + 1]!;}
+      result = {...response, assessment};
+    }
+    callback(null, JSON.stringify(result));
   }) as typeof execFile;
   return {runtime: {env, execute}, get: () => {
     assert.ok(call);
@@ -69,7 +77,8 @@ for (const item of modelCases) {
     const signal = new AbortController().signal;
     const result = await runLocal("fixture-repo", request, refs, signal,
       approvedModel({[item.setting]: "fixture-model"}), undefined, child.runtime);
-    assert.deepEqual(result, {summary: "summary", findings: "findings"});
+    assert.ok("assessment" in result && result.assessment?.provenance.backend === item.provider);
+    assert.ok("summary" in result && result.summary.includes("HOLD | 7/10"));
     const call = child.get();
     assert.equal(call.args[call.args.indexOf(item.flag) + 1], "fixture-model");
     assert.equal(call.args.filter(arg => modelCases.some(model => model.flag === arg)).length, 1);

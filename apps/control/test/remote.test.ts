@@ -8,6 +8,7 @@ import { PairingStore } from "../src/pairing-store.ts";
 import { RemoteStore } from "../src/remote-store.ts";
 import { remoteHandler, awaitRemote } from "../src/remote.ts";
 import { runRemoteOnce } from "../../runner/src/remote-runner.ts";
+import { reviewFixture } from "./support/assessment.ts";
 import { Store } from "../src/store.ts";
 import { processMention } from "../src/worker.ts";
 import type { MentionRequest } from "../src/intake.ts";
@@ -50,8 +51,7 @@ test("a scoped outbound runner completes a durable mention and returns its pair 
   await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const id = {...scope,...runner,origin:"http://127.0.0.1:" + (server.address() as AddressInfo).port};
-  const submitted = {summary:"## Perry review\n\n**HOLD | 4/10 merge readiness (provisional)**",
-    findings:"## Bugs and suggested fixes\n\nNo supported issue."};
+  const submitted = reviewFixture(refs);
   const cancel = new AbortController();
   const published: string[] = [];
   await mentions.accept("delivery",request);
@@ -132,7 +132,7 @@ test("service shutdown cancels an in-flight source grant and fences later remote
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const endpoint = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/runners/jobs/claim";
-  const post = () => fetch(endpoint, {method: "POST", headers: {authorization: "Bearer " + runner.token, "content-type": "application/json"}, body: "{}"});
+  const post = () => fetch(endpoint, {method: "POST", headers: {authorization: "Bearer " + runner.token, "content-type": "application/json"}, body: '{"protocolVersion":2}'});
   const claiming = post();
   await entered.promise;
   shutdown.abort(new Error("Service stopped"));

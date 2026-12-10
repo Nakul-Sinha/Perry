@@ -5,6 +5,7 @@ import type { CommentSlot } from "../src/github.ts";
 import type { MentionRequest } from "../src/intake.ts";
 import type { Job } from "../src/store.ts";
 import { reviseReadiness, unavailableReadiness, type ReadinessObservation } from "../src/readiness.ts";
+import { assessmentFixture, reviewFixture } from "./support/assessment.ts";
 
 const request: MentionRequest = {
   installationId: "17", repoId: "19", owner: "fixture", repo: "demo", number: 2, sender: "dev",
@@ -51,7 +52,7 @@ test("an ambiguous findings create resumes from the stored result and reuses bot
     return id;
   };
   let runs = 0;
-  const evaluate = async () => { runs++; return {summary: "DO NOT MERGE | 4/10", findings:"Evidence"}; };
+  const evaluate = async () => { runs++; return reviewFixture(refs, {blocked: true, partial: true}); };
   await assert.rejects(processMention(request, h.job, h.gateway, evaluate), /Lost receipt/);
   assert.match(h.comments.get("summary")!.body, /HOLD \| 0\/10/);
   await processMention(request, h.job, h.gateway, evaluate);
@@ -129,34 +130,32 @@ test("periodic checks use both SHAs, fence a pending review and resume a partial
 
 test("publication reads readiness after findings and preserves the immutable source result", async () => {
   const h = harness();
-  const source = "## Perry review\n\n**HOLD | 7/10 merge readiness (provisional)**\n\nGitHub mergeability unknown, required checks unknown, merge prerequisites unknown.\n\nCoverage: 1/1 changed paths checked. GitHub required checks: unknown.";
+  const source = reviewFixture(refs);
   h.gateway.readiness = async () => {
     assert.ok(h.comments.has("findings"));
     return {...facts, freshness:"current", checks:"failed", checkSha:refs.head, fingerprint:"failed"};
   };
-  const result = await processMention(request, h.job, h.gateway, async () => ({summary:source, findings:"## Bugs and suggested fixes\n\nNo verified bugs found."}));
+  const result = await processMention(request, h.job, h.gateway, async () => source);
   assert.match(h.comments.get("summary")!.body, /DO NOT MERGE \| 4\/10/);
   assert.doesNotMatch(h.comments.get("summary")!.body, /required checks unknown/);
   assert.match(h.comments.get("summary")!.body, /required checks failed/);
-  assert.equal((await h.job.loadResult<{bodies:{summary:string}}>())!.bodies.summary, source);
+  assert.equal((await h.job.loadResult<{bodies:{summary:string}}>())!.bodies.summary, source.summary);
   assert.equal(result?.readiness?.facts.fingerprint, "failed");
 });
 
 test("failed source assessments stay provisional zero while source blockers survive live recovery", () => {
   const failed = {...facts, freshness:"current" as const, checks:"failed" as const, mergeability:"conflicts" as const};
-  for (const summary of ["## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\nAssessment failed.", "malformed summary"]) {
-    assert.match(reviseReadiness(summary, failed).summary, /HOLD \| 0\/10/);
-  }
-  const material = "## Perry review\n\n**DO NOT MERGE | 3/10 merge readiness (provisional)**\n\n1 material finding, incomplete coverage.";
-  assert.match(reviseReadiness(material, {...facts, checks:"passed", prerequisites:"satisfied", mergeability:"clean", freshness:"current"}).summary, /DO NOT MERGE \| 3\/10/);
-  assert.match(reviseReadiness("## Perry review\n\n**MERGE | 10/10 merge readiness**", {...facts, checks:"passed", prerequisites:"satisfied", mergeability:"clean", freshness:"current"}).summary, /HOLD \| 7\/10/);
+  assert.match(reviseReadiness(null, failed).summary, /HOLD \| 0\/10/);
+  const material = assessmentFixture(refs, {blocked: true, partial: true});
+  assert.match(reviseReadiness(material, {...facts, checks:"passed", prerequisites:"satisfied", mergeability:"clean", freshness:"current"}).summary, /DO NOT MERGE \| 4\/10/);
+  assert.match(reviseReadiness(assessmentFixture(refs), {...facts, checks:"passed", prerequisites:"satisfied", mergeability:"clean", freshness:"current"}).summary, /MERGE \| 10\/10/);
 });
 
 test("same-commit readiness recovers a lost update, skips unchanged facts and restores only source score", async () => {
   const original = "## Perry review\n\n**HOLD | 7/10 merge readiness (provisional)**\n\nGitHub mergeability unknown, required checks unknown, merge prerequisites unknown.";
   const watch: ReviewWatch = {
     request, refs, observed:null, summary:"500", findings:"501", signal:new AbortController().signal,
-    assessmentSummary:original, readiness:reviseReadiness(original, facts), pendingReadiness:null,
+    assessmentSummary:original, codeAssessment:assessmentFixture(refs), readiness:reviseReadiness(assessmentFixture(refs), facts), pendingReadiness:null,
     async begin(observed) { this.observed = observed; return true; },
     async beginReadiness(revision) { assert.equal(this.pendingReadiness,null); this.pendingReadiness=revision; return true; },
     async finishReadiness() { assert.ok(this.pendingReadiness); this.readiness=this.pendingReadiness; this.pendingReadiness=null; },
@@ -190,7 +189,7 @@ test("same-commit readiness recovers a lost update, skips unchanged facts and re
   assert.match(writes.at(-1)!, /HOLD \| 7\/10/);
   current={...facts, freshness:"current", checks:"passed", prerequisites:"satisfied", mergeability:"clean", fingerprint:"passed"};
   await checkReview(restarted,gateway);
-  assert.match(writes.at(-1)!, /HOLD \| 7\/10/);
+  assert.match(writes.at(-1)!, /MERGE \| 10\/10/);
   assert.equal(restarted.assessmentSummary, original);
 });
 

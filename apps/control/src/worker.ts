@@ -2,10 +2,12 @@ import type { CommentSlot, GitHubGateway } from "./github.ts";
 import type { MentionRequest } from "./intake.ts";
 import type { Job } from "./store.ts";
 import { reviseReadiness, unavailableReadiness, type ReadinessRevision } from "./readiness.ts";
+import { decodeReview, failedReview, publicationFindings, type ReviewBodies } from "./review-result.ts";
+import type { CodeAssessment } from "@perry/review";
 
 export interface Refs { base: string; head: string; sameRepository?: boolean }
 export interface Observation extends Refs { closed: boolean }
-export type Bodies = { summary: string; findings: string } | { answer: string };
+export type Bodies = ReviewBodies | { answer: string };
 type Assessment = { refs: Refs; bodies: Bodies };
 type Gateway = Pick<GitHubGateway, "authorize" | "refs" | "writeSlot"> & Partial<Pick<GitHubGateway, "readiness">>;
 export interface PublishedReview extends Refs { readiness?: ReadinessRevision }
@@ -35,20 +37,14 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
   if (!assessment) {
     let bodies: Bodies;
     try {
-      bodies = await evaluate(r, current, job.signal);
+      const result = await evaluate(r, current, job.signal);
+      bodies = r.kind === "review" ? decodeReview(result, current) : result;
     } catch {
       job.signal.throwIfAborted();
-      bodies = r.kind === "review" ? {
-        summary: hold("Source acquisition or assessment failed. Request another review to retry."),
-        findings: "## Bugs and suggested fixes\n\nThe assessment could not finish. No current bug assessment is available.",
-      } : { answer: "## Perry answer\n\nThe requested source could not be assessed. Ask again to retry." };
+      bodies = r.kind === "review" ? failedReview("Source acquisition or assessment failed. Request another review to retry.")
+        : { answer: "## Perry answer\n\nThe requested source could not be assessed. Ask again to retry." };
     }
-    if (Object.values(bodies).some(text => Buffer.byteLength(text) > 58_000)) {
-      bodies = r.kind === "review" ? {
-        summary: hold("The complete review exceeds the comment budget. Publication is incomplete."),
-        findings: "## Bugs and suggested fixes\n\nThe full finding list exceeds the comment budget. Run the local review on these commits to inspect it.",
-      } : { answer: "## Perry answer\n\nThe answer exceeds the comment budget. Please narrow the question." };
-    }
+    if ("answer" in bodies && Buffer.byteLength(bodies.answer) > 58_000) bodies = {answer: "## Perry answer\n\nThe answer exceeds the comment budget. Please narrow the question."};
     assessment = {refs: current, bodies};
     await job.saveResult(assessment);
   }
@@ -71,9 +67,10 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
     await write("summary", hold(stale) + stamp);
     return refs;
   }
-  await write("findings", bodies.findings + stamp);
+  const review = decodeReview(bodies, refs);
+  await write("findings", publicationFindings(review) + stamp);
   const facts = github.readiness ? await github.readiness(r, refs, job.signal) : unavailableReadiness(refs);
-  const revision = reviseReadiness(bodies.summary, facts);
+  const revision = reviseReadiness(review.assessment ?? null, facts);
   if (facts.freshness === "stale" || !await fresh()) {
     await write("summary", hold(stale) + stamp);
     return refs;
@@ -90,6 +87,7 @@ export type ReviewWatch = {
   findings: string;
   signal: AbortSignal;
   assessmentSummary: string;
+  codeAssessment?: CodeAssessment | null;
   readiness: ReadinessRevision | null;
   pendingReadiness: ReadinessRevision | null;
   begin(observed: Observation): Promise<boolean>;
@@ -131,8 +129,9 @@ export async function checkReview(watch: ReviewWatch, github: Pick<GitHubGateway
   }
   const facts = await github.readiness(request, refs, signal);
   if (facts.freshness === "stale") return invalidate(await github.observeReview(request, signal));
-  if (facts.fingerprint === published?.facts.fingerprint) return false;
-  const revision = reviseReadiness(watch.assessmentSummary, facts);
+  const sourceVersion = watch.codeAssessment ? "1.0" : "legacy";
+  if (facts.fingerprint === published?.facts.fingerprint && published.sourceVersion === sourceVersion) return false;
+  const revision = reviseReadiness(watch.codeAssessment ?? null, facts);
   if (!await watch.beginReadiness(revision)) return false;
   const moved = await publish(revision);
   return moved ? invalidate(moved) : false;

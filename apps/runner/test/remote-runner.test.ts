@@ -3,14 +3,15 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import { runRemote, runRemoteOnce } from "../src/remote-runner.ts";
+import { remoteFixture } from "../../control/test/support/assessment.ts";
 
 const opaque = () => randomBytes(32).toString("base64url");
 const id = {runnerId:randomUUID(), origin:"https://perry.example", token:opaque(), installationId:"51", repoId:"62"};
 const request = {installationId:id.installationId, repoId:id.repoId, owner:"sample", repo:"app", number:3,
   isPR:true, kind:"review", text:"review", sender:"author", senderId:"4", commentId:"5"};
 const refs = {base:"a".repeat(40), head:"b".repeat(40), sameRepository:false};
-const job = () => ({jobId:randomUUID(), leaseToken:opaque(), sourceToken:opaque(), request, refs});
-const review = {summary:"## Perry review\n\nHOLD | 3/10", findings:"An unhandled case."};
+const job = () => ({jobId:randomUUID(), leaseToken:opaque(), sourceToken:opaque(), request, refs, protocolVersion:2});
+const review = remoteFixture(refs);
 const waiting = async (_ms: number, signal: AbortSignal) => { await once(signal, "abort"); };
 const ok = () => new Response(null,{status:204});
 
@@ -30,7 +31,7 @@ test("accepts only scoped pinned jobs and uploads one matching review", async t 
     paths.push(path);
     const body = JSON.parse(init.body as string);
     if (path.endsWith("/claim")) {
-      assert.deepEqual(body,{});
+      assert.deepEqual(body,{protocolVersion:2});
       return Response.json(j);
     }
     assert.ok(body.leaseToken === j.leaseToken);
@@ -180,4 +181,29 @@ test("serve rejects ambiguous options and uses trusted provider and check valida
   await assert.rejects(runRemote([...args,"--openai-model","a","--anthropic-model","b"]),/exactly one model/);
   await assert.rejects(runRemote([...args,"--claude-cli-model","claude-sonnet-5-5","--openai-model","b"]),/exactly one model/);
   await assert.rejects(runRemote([...args,"--module","module.mjs"]),/repository-relative/);
+});
+
+test("an unsupported control protocol stops before any assessment or source work", async t => {
+  const assess = t.mock.fn(async () => review);
+  const send = t.mock.method(globalThis, "fetch", async () => new Response(null, {status: 426}));
+  await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), /protocol 2/);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(assess.mock.callCount(), 0);
+});
+
+test("an older control requiring an empty claim body gives a terminal upgrade diagnostic", async t => {
+  const assess = t.mock.fn(async () => review);
+  const send = t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    // The previous control accepts only an empty claim object.
+    return Object.keys(body).length ? new Response(null, {status: 400}) : ok();
+  });
+  await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), error => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.constructor.name, "NeedsUpdate");
+    assert.match(error.message, /server address.*protocol 2/);
+    return true;
+  });
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(assess.mock.callCount(), 0);
 });

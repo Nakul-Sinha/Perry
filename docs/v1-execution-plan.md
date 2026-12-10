@@ -1,6 +1,6 @@
 # Perry V1 execution plan
 
-Updated 9 December 2026. This is the executable backlog for completing the V1 specification, starting from main commit `a4408a4`. The [product specification](project%20idea.md) defines the outcome, the [implementation plan](plan.md) supplies the design, and the [agent workflow](agent-workflow.md) governs ownership, review and integration. This document tracks remaining work rather than redefining V1.
+Updated 10 December 2026. This is the executable backlog for completing the V1 specification, starting from main commit `a4408a4`. The [product specification](project%20idea.md) defines the outcome, the [implementation plan](plan.md) supplies the design, and the [agent workflow](agent-workflow.md) governs ownership, review and integration. This document tracks remaining work rather than redefining V1.
 
 ## Outcome and completion rules
 
@@ -20,7 +20,7 @@ These are development capabilities. Context remains heuristic and bounded, nativ
 | --- | --- | --- |
 | Package dependency summaries | Merged in [#23](https://github.com/Nakul-Sinha/Perry/pull/23) | 23 focused tests and required CI passed, including pinned-version output and withholding of custom locations. |
 | Operator disconnect and deletion | Merged in [#24](https://github.com/Nakul-Sinha/Perry/pull/24) | Independent PostgreSQL audit passed 12 tests; integrated control suite passed 107 with one platform skip and required CI passed. |
-| Added-source verification | Integrated on the current branch | Fresh audit passed 44 focused tests; copy labels and conservative unassessed summaries pass the public CLI controls. Integrated suite passed 274 with seven platform skips. Confirm required CI before merge. |
+| Added-source verification | Merged in [#25](https://github.com/Nakul-Sinha/Perry/pull/25) | Fresh audit passed 44 focused tests; copy labels and conservative unassessed summaries pass the public CLI controls. Integrated suite passed 274 with seven platform skips and required CI passed. |
 
 Do not discard or silently reimplement these branches. Confirm their diffs and retain useful tests. Interrupted work is not treated as finished.
 
@@ -41,9 +41,9 @@ Status starts as pending unless a row explicitly says active. Estimates are deli
 
 | Work | State | Depends on | Delivered behavior and evidence |
 | --- | --- | --- | --- |
-| Integrate saved work | Active | Existing main | Scoped disconnect/reconnect, accurate dependency summaries, proved additions, correct copy labels; public CLI and real database tests, independent audit, green merged PRs. |
-| Structured assessment and reports | Pending | Saved work | Persist a versioned assessment with per-file coverage, accepted findings, source spans, suggested-fix status and provenance. Readiness uses facts rather than parsing Markdown. Round-trip fixtures preserve every finding and numeric failed/partial states. |
-| Approved repository policy | Pending | Assessment contract | Read bounded versioned `.perry.yml` from the trusted base/default commit; validate planning paths, profile, test selectors and lower budgets. PR policy edits are proposed changes. Invalid policy gives an explicit gap and cannot grant network, tools or billing authority. |
+| Integrate saved work | Implemented | Existing main | Scoped disconnect/reconnect, accurate dependency summaries, proved additions, correct copy labels; public CLI and real database tests, independent audit, green merged PRs. |
+| Structured assessment and reports | Active | Saved work | Shared schema, runner output, immutable control storage, readiness rendering and remote protocol are integrated for audit. Round-trip fixtures retain 8192 findings. Legacy findings and uncertain receipts remain intact with conservative readiness. Protected overflow access remains a separate task. |
+| Approved repository policy | Reader implemented, integration pending | Assessment contract | Bounded base-only YAML reader and strict policy/glob validation pass focused fixtures, including copy provenance. Wire approved plans and lower budgets through review and Q&A next. PR policy edits remain proposed changes and cannot grant network, tools or billing authority. |
 | TypeScript context and history | Pending | Policy and source contract | Resolve initial-stack imports, aliases, symbols, references and related tests with a bounded compiler-backed index; add bounded pre-change history. Preserve exact search fallbacks, byte/time limits, sensitive exclusions and full changed-file accounting. Cross-file, alias, plan and missing-context controls run through review and Q&A. |
 | Investigation quality and summaries | Pending | Assessment and context | Support added, modified, renamed and deleted behavior without invented baselines; ground concise technical summaries; retain reachability, counterevidence, severity and duplicate-root-cause checks. Verify targeted repairs when safely executable, otherwise label suggestions untested. Mixed-stack limits remain visible. |
 | Repository execution profile | Pending | Policy and assessment | Extend owner-approved Node/TypeScript checks beyond one dependency with fresh base/head environments, lockfile-keyed clean preparation, bounded dependencies, no lifecycle-script authority, private fixture services and cleanup. Add initial API/browser counterexamples where required by the supported web profile. Base failure, flakiness, timeout and unavailable infrastructure do not prove a regression. |
@@ -109,4 +109,4 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
-The persistent completion goal is active. Package summaries and operator disconnect are merged. Added-source verification is audited and integrated for final required CI. Shared structured-assessment design has a verified compiled-package build strategy; implementation of that package and an independent approved-policy reader is assigned with separate file ownership. Finish the saved batch, wire the structured contract through runner/control/remote recovery, then integrate approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.
+Package summaries, operator disconnect and added-source verification are merged. Structured assessments are wired through the local runner, control storage, readiness maintenance and remote recovery, with fresh audit and final verification in progress. The approved-policy reader is committed separately with copy-provenance controls; its public entry-point integration comes next. Finish and merge the structured contract, then wire approved policy before expanding retrieval, execution or protected output. Update this paragraph and ledger on each merge so another run can continue from evidence rather than replaying completed work.

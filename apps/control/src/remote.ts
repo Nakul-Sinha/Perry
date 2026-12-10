@@ -5,6 +5,7 @@ import type { PairingStore, RunnerScope } from "./pairing-store.ts";
 import type { RemoteStore } from "./remote-store.ts";
 import type { Bodies, Refs } from "./worker.ts";
 import { setTimeout as sleep } from "node:timers/promises";
+import { REMOTE_BYTES } from "./review-result.ts";
 
 export async function awaitRemote(store: RemoteStore, request: MentionRequest, refs: Refs, signal: AbortSignal): Promise<Bodies> {
   const timeout = AbortSignal.timeout(20 * 60_000);
@@ -38,12 +39,13 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
     const runnerId = bearer && await pairs.identify(scope,bearer);
     if (!runnerId) return reply(401);
     if (req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") return reply(415);
-    if (Number(req.headers["content-length"]) > 180_000) return reply(413);
+    const limit = req.url?.endsWith("/result") ? REMOTE_BYTES : 4096;
+    if (Number(req.headers["content-length"]) > limit) return reply(413);
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req.iterator({destroyOnReturn:false})) {
       size += chunk.length;
-      if (size > 180_000) {res.setHeader("Connection","close"); return reply(413);}
+      if (size > limit) {res.setHeader("Connection","close"); return reply(413);}
       chunks.push(chunk);
     }
     let input;
@@ -51,7 +53,8 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
     catch {return reply(400);}
     if (!input || typeof input !== "object" || Array.isArray(input)) return reply(400);
     if (req.url === "/runners/jobs/claim") {
-      if (Object.keys(input).length) return reply(400);
+      if (input.protocolVersion !== 2) return reply(426, {error: "Update the paired runner to structured assessment protocol 2 before claiming work."});
+      if (Object.keys(input).length !== 1) return reply(400);
       const job = await store.claim(scope,runnerId);
       if (!job) return reply(204);
       const signal = AbortSignal.any([lifetime, AbortSignal.timeout(45_000)]);
@@ -64,7 +67,7 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
       }
       const sourceToken = await github.sourceToken(job.request,signal);
       if (!await store.heartbeat(scope,runnerId,job.jobId,job.leaseToken)) return reply(409);
-      return reply(200,{...job,refs:current,sourceToken});
+      return reply(200,{...job,refs:current,sourceToken,protocolVersion:2});
     }
     const route = /^\/runners\/jobs\/([a-f0-9-]{36})\/(heartbeat|result)$/.exec(req.url ?? "");
     if (!route || typeof input.leaseToken !== "string") return reply(400);
