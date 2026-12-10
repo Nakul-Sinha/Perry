@@ -4,13 +4,16 @@ const destinations = [
   "https://opencode.ai/inference/openai/v1/chat/completions",
 ] as const;
 
-export async function postModelJson(endpoint: typeof destinations[number], apiKey: string, request: Record<string, unknown>): Promise<unknown> {
+export async function postModelJson(endpoint: typeof destinations[number], apiKey: string, request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
   const body = JSON.stringify(request);
   if (!destinations.includes(endpoint) || !apiKey || Buffer.byteLength(body) > 256 * 1024) {
     throw new Error("Invalid model request.");
   }
+  const timeout = AbortSignal.timeout(45_000);
+  const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const response = await fetch(endpoint, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(45_000),
+    method: "POST", redirect: "error", signal: active,
     headers: {"Content-Type": "application/json", Authorization: "Bearer " + apiKey,
       ...(endpoint === "https://api.anthropic.com/v1/messages" ? {"anthropic-version": "2026-10-21"} : {})}, body,
   });
@@ -25,7 +28,9 @@ export async function postModelJson(endpoint: typeof destinations[number], apiKe
   const reader = response.body.getReader();
   try {
     for (;;) {
+      active.throwIfAborted();
       const {done, value} = await reader.read();
+      active.throwIfAborted();
       if (done) break;
       length += value.byteLength;
       if (length > limit) {
@@ -34,6 +39,10 @@ export async function postModelJson(endpoint: typeof destinations[number], apiKe
       }
       chunks.push(value);
     }
-  } finally { reader.releaseLock(); }
+  } finally {
+    if (active.aborted) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  active.throwIfAborted();
   return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(Buffer.concat(chunks, length))) as unknown;
 }

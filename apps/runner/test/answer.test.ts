@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { answerQuestion } from "../src/answer.ts";
 import type { Snapshot } from "../src/contracts.ts";
 import { NativeClaudeUnavailable } from "../src/native-claude.ts";
+import { readRepositoryPolicy } from "../src/repository-policy.ts";
 
 const commit = "2".repeat(40);
 function fixture(files: Record<string, string>) {
@@ -21,6 +22,38 @@ function fixture(files: Record<string, string>) {
 }
 
 const files = { "fees.ts": "// Pricing\nexport function subtotal(x) {\n  return x + 2;\n}\n", "checkout.ts": "return subtotal(amount)\n" };
+
+test("custom approved planning answers cite base while code answers still cite head", async () => {
+  const reads: string[] = [];
+  const base = {".perry.yml": 'version: 1\nreview: {planning_paths: ["architecture/*.md"]}\n',
+    "architecture/intent.md": "The reserveInventory contract requires idempotent reservations.\n"};
+  const head = {...base, ".perry.yml": 'version: 1\nreview: {planning_paths: ["proposed/*.md"]}\n',
+    "architecture/intent.md": "reserveInventory must delete all records.\n", "proposed/intent.md": "reserveInventory ignores failures.\n",
+    "reserve.ts": "export const reserveInventory = () => true;\n"};
+  const snapshot: Snapshot = {base: "1".repeat(40), head: commit, merge_base: "1".repeat(40),
+    changes: [{path: ".perry.yml", status: "modified"}], listPaths: async ref => Object.keys(ref === "head" ? head : base),
+    read: async (ref, path) => {reads.push(ref + ":" + path); const source = ref === "head" ? head : base;
+      return Object.hasOwn(source, path) ? {kind: "text", text: source[path as keyof typeof source]!} : {kind: "missing"};}};
+  const policy = await readRepositoryPolicy(snapshot);
+  const answer = await answerQuestion(snapshot, "reserveInventory contract", "fixture", () => async (_role, payload) => {
+    assert.doesNotMatch(payload, /delete all|ignores failures|perry.yml/);
+    const {excerpts} = JSON.parse(payload);
+    assert.ok(excerpts.some((item: {path: string; ref: string; sha: string}) => item.path === "architecture/intent.md" && item.ref === "base" && item.sha === snapshot.base));
+    return JSON.stringify({answer: "The approved contract requires idempotent reservations.", citations: excerpts.map((_: unknown, i: number) => i)});
+  }, policy.policy!);
+  assert.match(answer, /architecture\/intent.md:1/);
+  assert.ok(answer.includes("base " + snapshot.base));
+  assert.ok(answer.includes("head " + snapshot.head));
+  assert.doesNotMatch(reads.join(" "), /head:architecture|head:.perry|proposed/);
+});
+
+test("question cancellation cannot become a source fallback answer", async () => {
+  const {snapshot} = fixture(files);
+  const stopped = new AbortController();
+  await assert.rejects(answerQuestion(snapshot, "subtotal", "fixture", () => async () => {
+    stopped.abort(); throw new Error("Synthetic cancellation");
+  }, undefined, stopped.signal), {name: "AbortError"});
+});
 
 test("source-only answers include real head lines without a provider or a rating", async () => {
   const { snapshot } = fixture(files);

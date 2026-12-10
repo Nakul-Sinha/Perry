@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import { checkProfile, runSandboxCheck } from "../../apps/runner/src/sandbox.ts";
 import { openSnapshot } from "../../apps/runner/src/snapshot.ts";
 import { testEvidence, nodeImage } from "../../apps/runner/src/test-evidence.ts";
@@ -58,6 +60,28 @@ for (const check of cases) {
   assert.equal(containers(), "", "Podman retained a container after " + check.status);
   console.log(check.status + " verified, container disposed");
 }
+
+const stopped = new AbortController();
+let settled = false;
+const cancellation = runSandboxCheck(
+  "import test from 'node:test';test('operation cancellation', () => new Promise(resolve => setTimeout(resolve, 20000)));",
+  image, 30000, undefined, stopped.signal,
+).then(value => ({value, error: null}), error => ({value: null, error})).finally(() => {settled = true;});
+let running = false;
+try {
+  const deadline = Date.now() + 15000;
+  while (!settled && Date.now() < deadline) {
+    const {stdout} = await promisify(execFile)("podman", ["--remote=false", "ps", "--quiet", "--filter", "name=perry-check-"],
+      {encoding: "utf8", timeout: 2000});
+    if (stdout.trim()) {running = true; break;}
+    await sleep(100);
+  }
+} finally {stopped.abort();}
+const canceled = await cancellation;
+assert.equal(running, true, "The cancellation acceptance check must reach a running container.");
+assert.ok(canceled.error instanceof Error && canceled.error.name === "AbortError", "Operation cancellation must stop the active check.");
+assert.equal(containers(), "", "Podman retained a container after operation cancellation.");
+console.log("Operation cancellation stopped a running check and disposed its container");
 
 assert.equal(image, nodeImage);
 const [, ...stageArgs] = checkProfile("perry-check-stage-fixture", image, 10000, {

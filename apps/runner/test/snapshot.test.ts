@@ -35,6 +35,17 @@ function repository(t: TestContext) {
   return { dir, git, put, commit, fork };
 }
 
+test("operation cancellation prevents acquisition and further pinned source reads", async t => {
+  await assert.rejects(openSnapshot("unused", "a".repeat(40), "b".repeat(40), AbortSignal.abort()), {name: "AbortError"});
+  const {dir, fork} = repository(t);
+  const stopped = new AbortController();
+  const snapshot = await openSnapshot(dir, fork, fork, stopped.signal);
+  assert.equal((await snapshot.read("head", "name with spaces")).kind, "text");
+  stopped.abort();
+  await assert.rejects(snapshot.read("head", "name with spaces"), {name: "AbortError"});
+  await assert.rejects(snapshot.listPaths!("head"), {name: "AbortError"});
+});
+
 test("a diverged base and a dirty tree do not change the PR snapshot", async t => {
   const { dir, git, put, commit, fork } = repository(t);
   put("only on base", "base\n");

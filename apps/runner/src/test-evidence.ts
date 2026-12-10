@@ -15,7 +15,8 @@ export interface TestEvidenceCheck {
   detail: string;
 }
 
-export async function collectTestEvidence(snapshot: Snapshot, path: string, run = runSandboxCheck, modulePath?: string): Promise<{notes: string[]; checks: TestEvidenceCheck[]}> {
+export async function collectTestEvidence(snapshot: Snapshot, path: string, run = runSandboxCheck, modulePath?: string, signal?: AbortSignal): Promise<{notes: string[]; checks: TestEvidenceCheck[]}> {
+  signal?.throwIfAborted();
   if (!path.endsWith(".test.mjs")) return {notes: ["Select a self-contained .test.mjs file for the runtime check."], checks: []};
   if (modulePath && (!safeModulePath(path) || !safeModulePath(modulePath) || path === modulePath)) {
     return {notes: ["The selected test and source module must be distinct repository-relative ES module paths."], checks: []};
@@ -24,22 +25,26 @@ export async function collectTestEvidence(snapshot: Snapshot, path: string, run 
   const checks: TestEvidenceCheck[] = [];
   if (modulePath) notes.push("Selected source module: " + modulePath + ".");
   for (const revision of ["merge_base", "head"] as const) {
+    signal?.throwIfAborted();
     const record = (result: SandboxResult) => checks.push({kind: "node_test", ref: revision, sha: snapshot[revision], path,
       modulePath: modulePath ?? null, profile: "node-single-module-v1", image: nodeImage, ...result});
     const source = await snapshot.read(revision, path);
+    signal?.throwIfAborted();
     if (source.kind !== "text") {
       notes.push(revision + " " + snapshot[revision] + ": " + (source.kind === "missing" ? "file absent." : source.reason));
       record({status: "unavailable", detail: source.kind === "missing" ? "The selected test is absent at this revision." : source.reason});
       continue;
     }
     const module = modulePath ? await snapshot.read(revision, modulePath) : undefined;
+    signal?.throwIfAborted();
     if (module && module.kind !== "text") {
       notes.push(revision + " " + snapshot[revision] + ": selected source module unavailable.");
       record({status: "unavailable", detail: "The selected source module is unavailable at this revision."});
       continue;
     }
     const payload = modulePath && module?.kind === "text" ? {testPath: path, modulePath, moduleSource: module.text} : undefined;
-    const check = await run(source.text, nodeImage, 10000, payload);
+    const check = await run(source.text, nodeImage, 10000, payload, signal);
+    signal?.throwIfAborted();
     record(check);
     notes.push(revision + " " + snapshot[revision] + ": " + check.status + ". " + check.detail);
   }

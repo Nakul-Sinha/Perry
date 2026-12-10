@@ -3,6 +3,24 @@ import { test } from "node:test";
 import type { Snapshot } from "../src/contracts.ts";
 import { collectTestEvidence, nodeImage, testEvidence } from "../src/test-evidence.ts";
 
+test("operation cancellation reaches the check and prevents remaining revision work", async () => {
+  const stopped = new AbortController();
+  const reads: string[] = [];
+  const snapshot: Snapshot = {base: "a".repeat(40), merge_base: "b".repeat(40), head: "c".repeat(40), changes: [],
+    read: async ref => {reads.push(ref); return {kind: "text", text: "export {};"};}};
+  let calls = 0;
+  await assert.rejects(collectTestEvidence(snapshot, "check.test.mjs", async (_source, _image, _timeout, _module, signal) => {
+    assert.equal(signal, stopped.signal);
+    calls++;
+    stopped.abort();
+    return {status: "passed", detail: "This late result must not be accepted."};
+  }, undefined, stopped.signal), {name: "AbortError"});
+  assert.equal(calls, 1);
+  assert.deepEqual(reads, ["merge_base"]);
+  await assert.rejects(collectTestEvidence(snapshot, "check.test.mjs", undefined, undefined, stopped.signal), {name: "AbortError"});
+  assert.deepEqual(reads, ["merge_base"]);
+});
+
 test("an approved test compares the exact merge base and head and retains both outcomes", async () => {
   const snapshot: Snapshot = {
     base: "a".repeat(40), merge_base: "b".repeat(40), head: "c".repeat(40), changes: [],

@@ -15,7 +15,8 @@ function safePath(path: string): boolean {
     && path.split("/").every(part => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 }
 
-export async function openSnapshot(repo: string, base: string, head: string): Promise<Snapshot> {
+export async function openSnapshot(repo: string, base: string, head: string, signal?: AbortSignal): Promise<Snapshot> {
+  signal?.throwIfAborted();
   const directory = resolve(repo);
   if (!fullId.test(base) || !fullId.test(head)) {
     throw new Error("Pass full hexadecimal base and head commit IDs.");
@@ -28,10 +29,12 @@ export async function openSnapshot(repo: string, base: string, head: string): Pr
     GIT_TERMINAL_PROMPT: "0",
   };
   async function git(args: string[]): Promise<Buffer> {
+    signal?.throwIfAborted();
     const { stdout } = await execute("git", [
       "--no-pager", "--no-lazy-fetch", "--no-replace-objects", "--literal-pathspecs",
       "-C", directory, ...args,
-    ], { env, encoding: "buffer", maxBuffer: maxBytes, timeout: 10000, windowsHide: true });
+    ], { env, signal, encoding: "buffer", maxBuffer: maxBytes, timeout: 10000, windowsHide: true });
+    signal?.throwIfAborted();
     return stdout;
   }
 
@@ -98,6 +101,7 @@ export async function openSnapshot(repo: string, base: string, head: string): Pr
 
   const refs = { base, head, merge_base: mergeBase };
   async function read(ref: Revision, path: string): Promise<BlobRead> {
+    signal?.throwIfAborted();
     if (!Object.hasOwn(refs, ref) || !safePath(path)) {
       return { kind: "unavailable", reason: "Unsafe source path or unrecognized revision." };
     }
@@ -123,6 +127,7 @@ export async function openSnapshot(repo: string, base: string, head: string): Pr
     }
   }
   async function listPaths(ref: Revision): Promise<string[]> {
+    signal?.throwIfAborted();
     const names = utf8.decode(await git(["ls-tree", "-rz", "--full-tree", "--name-only", refs[ref]])).split("\0");
     if (names.pop() !== "" || names.length > 30_000) throw new Error("Source inventory exceeds the local limit.");
     return names.filter(safePath);
