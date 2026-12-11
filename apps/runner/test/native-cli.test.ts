@@ -43,7 +43,8 @@ if(mode==='sleep') {
   const input=JSON.parse(payload);
   const system=args[args.indexOf('--system-prompt')+1];
   let result;
-  if(system.includes('Answer the question')) result={answer:'The head tax calculation applies fifty percent.',citations:[0]};
+  if(system.includes('Answer the question')) result={answer:'The head tax calculation applies fifty percent.',
+   citations:[input.excerpts.findIndex(file=>file.path==='tax.mjs')]};
   else {
    const causeIndex=input.files.findIndex(file=>file.ref==='head'&&file.path==='tax.mjs');
    const priorIndex=input.files.findIndex(file=>file.ref==='merge_base'&&file.path==='tax.mjs');
