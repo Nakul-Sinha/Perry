@@ -4,6 +4,12 @@ export type BlobRead =
   | { kind: "missing" }
   | { kind: "unavailable"; reason: string };
 
+export interface SnapshotHistory {
+  anchor: string;
+  changes: { sha: string; parent: string; path: string; before: BlobRead; after: BlobRead }[];
+  limitations: string[];
+}
+
 export interface Snapshot {
   base: string;
   head: string;
@@ -11,6 +17,7 @@ export interface Snapshot {
   changes: { path: string; previousPath?: string; copied?: true; status: "added" | "modified" | "deleted" | "type_changed" }[];
   read(ref: Revision, path: string): Promise<BlobRead>;
   listPaths?(ref: Revision): Promise<string[]>;
+  history?(paths: readonly string[], signal?: AbortSignal): Promise<SnapshotHistory>;
 }
 
 export type Severity = "low" | "medium" | "high" | "critical";
