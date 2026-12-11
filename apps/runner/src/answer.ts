@@ -1,5 +1,6 @@
 import type { Revision, Snapshot } from "./contracts.ts";
-import { containsSensitiveText, questionPath } from "./model-context.ts";
+import { compilerContext, compilerSourcePath, containsSensitiveText, questionPath, sourceQueries } from "./model-context.ts";
+import { typescriptIndexLimits } from "./typescript-index.ts";
 import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { anthropicBackend } from "./model-review.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
@@ -45,6 +46,8 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   const priority = (path: string) => (changed.has(path) ? 2 : 0) + (terms.some(term => path.toLowerCase().includes(term)) ? 4 : 0);
   paths.sort((a, b) => priority(b.path) - priority(a.path) || a.path.localeCompare(b.path));
   const hits: Excerpt[] = [];
+  const source: {path: string; text: string}[] = [];
+  const contextNotes: string[] = [];
   let budget = 384 * 1024;
   for (const {path, ref} of paths.slice(0, 80)) {
     signal?.throwIfAborted();
@@ -56,6 +59,7 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     budget -= size;
     if (budget < 0) break;
     if (size > 24 * 1024 || sensitive(blob.text)) continue;
+    if (ref === "head" && compilerSourcePath(path)) source.push({path, text: blob.text});
     let best: Excerpt | undefined;
     const lines = blob.text.split(/\r?\n/);
     const namedFile = terms.includes(path.split("/").at(-1)!.toLowerCase());
@@ -75,19 +79,53 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     }
     if (best) hits.push(best);
   }
+  if (source.length) {
+    const files = source.slice(0, typescriptIndexLimits.files);
+    if (source.length > files.length) contextNotes.push("Compiler source selection exceeded its 64-file index budget. Exact source search remains available.");
+    const queries = sourceQueries(files, terms);
+    const compiled = await compilerContext(snapshot, files, queries, signal);
+    contextNotes.push(...compiled.limitations);
+    const relationLines = new Set<string>();
+    for (const span of compiled.indexed.relations) {
+      if (!queries.primaryIds.includes(span.queryId)) continue;
+      const file = files.find(file => file.path === span.path)!;
+      const lines = file.text.split(/\r?\n/);
+      const index = file.text.slice(0, span.start).split(/\r?\n/).length - 1;
+      const line = lines[index]!;
+      if (!line.trim() || line.length > 280) continue;
+      relationLines.add(span.path + ":" + (index + 1));
+      const next = lines[index + 1]?.trim();
+      const continuation = !!next && next.length <= 240 && !/^[}\]);]+$/.test(next);
+      // Static references retrieve actual use sites through renamed imports.
+      // They do not prove that a call executes at runtime.
+      const score = /^\s*(?:import|export\s*\{)/.test(line) ? 1 : span.kind === "declaration" ? 3 : 5;
+      const old = hits.find(hit => hit.ref === "head" && hit.path === span.path && hit.line === index + 1);
+      if (old) {old.score = Math.max(old.score, score); continue;}
+      hits.push({path: span.path, ref: "head", sha: snapshot.head, line: index + 1, endLine: index + (continuation ? 2 : 1),
+        text: continuation ? line.trim() + "\n" + next : line.trim(), score});
+    }
+    if (compiled.indexed.status === "complete" && !compiled.materialGap && queries.queries.length) {
+      const indexed = new Set(compiled.indexed.indexedPaths);
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const hit = hits[i]!;
+        if (hit.ref === "head" && indexed.has(hit.path) && !relationLines.has(hit.path + ":" + hit.line)) hits.splice(i, 1);
+      }
+    }
+  }
+  const contextNote = contextNotes.length ? "\n\n" + [...new Set(contextNotes)].join("\n\n") : "";
   const excerpts = hits.sort((a, b) => b.score - a.score).slice(0, 5);
-  if (!excerpts.length) return unable;
+  if (!excerpts.length) return unable + contextNote;
   let message = "Matching committed source";
   let selected = excerpts;
   if (model) {
     try {
-      const raw = await connect(model)("question", JSON.stringify({question, excerpts}));
+      const raw = await connect(model)("question", JSON.stringify({question, excerpts, contextLimitations: contextNotes}));
       signal?.throwIfAborted();
-      if (Buffer.byteLength(raw) > 8000) return unable;
+      if (Buffer.byteLength(raw) > 8000) return unable + contextNote;
       const reply = JSON.parse(raw);
       if (typeof reply?.answer !== "string" || !reply.answer.trim() || reply.answer.length > 1000
         || sensitive(reply.answer) || !Array.isArray(reply.citations) || !reply.citations.length
-        || !reply.citations.every((n: unknown) => typeof n === "number" && Number.isInteger(n) && !!excerpts[n])) return unable;
+        || !reply.citations.every((n: unknown) => typeof n === "number" && Number.isInteger(n) && !!excerpts[n])) return unable + contextNote;
       selected = [...new Set<number>(reply.citations)].map(i => excerpts[i]!);
       message = literal(reply.answer);
     } catch (error) {
@@ -99,5 +137,5 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   return heading + "\n\n" + message + "\n\n" + selected.map(x => {
     const range = x.endLine === x.line ? String(x.line) : x.line + "-" + x.endLine;
     return "- " + literal(x.path + ":" + range) + " at " + literal(x.ref + " " + x.sha) + " " + literal(x.text);
-  }).join("\n");
+  }).join("\n") + contextNote;
 }

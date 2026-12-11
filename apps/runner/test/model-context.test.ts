@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Snapshot } from "../src/contracts.ts";
-import { collectContext } from "../src/model-context.ts";
+import { collectContext, sourceQueries } from "../src/model-context.ts";
 import { readRepositoryPolicy } from "../src/repository-policy.ts";
 
 function fixture(base: Record<string, string>, head: Record<string, string>, changes: Snapshot["changes"]) {
@@ -17,6 +17,64 @@ function fixture(base: Record<string, string>, head: Record<string, string>, cha
   };
   return {snapshot, reads};
 }
+
+test("compiler context resolves configured aliases, renamed barrels and unchanged callers", async () => {
+  const base = {"tsconfig.json": '{"compilerOptions":{"baseUrl":".","paths":{"@api/*":["src/*"]}}}',
+    "src/service.ts": "export function calculateTotal(value: number) { return value; }\n",
+    "src/barrel.ts": "export {calculateTotal as invoiceValue} from './service.js';\n",
+    "src/caller.ts": "import {invoiceValue as charge} from '@api/barrel.js';\nexport const invoice = charge(10);\n",
+    "src/unrelated.ts": "export function calculateTotal(value: number) { return value + 99; }\n",
+    "src/shadow.ts": "export function unrelated(calculateTotal: number) { return calculateTotal; }\n"};
+  const head = {...base, "src/service.ts": "export function calculateTotal(value: number) { return value * 2; }\n"};
+  const {snapshot, reads} = fixture(base, head, [{path: "src/service.ts", status: "modified"}]);
+  const context = await collectContext(snapshot);
+  for (const path of ["src/barrel.ts", "src/caller.ts"]) assert.ok(context.files.some(file => file.path === path && file.ref === "head"));
+  assert.ok(!context.files.some(file => file.path === "src/shadow.ts"));
+  assert.ok(!context.files.some(file => file.path === "src/unrelated.ts"));
+  assert.ok(context.limitations.some(note => note.includes("Compiler relationships")));
+  assert.equal(context.materialGap, false);
+  assert.equal(reads.filter(path => path === "head:tsconfig.json").length, 1);
+  assert.ok(!context.files.some(file => file.path === "tsconfig.json"));
+});
+
+test("compiler config gaps retain heuristic source fallback without exposing values", async () => {
+  const base = {"src/source.ts": "export function calculateTotal() { return 1; }\n"};
+  const head = {...base, "tsconfig.json": '{"extends":"private-config-value","compilerOptions":{"plugins":[{"name":"private-plugin-value"}]}}',
+    "src/caller.ts": "import {calculateTotal} from '@missing/source';\ncalculateTotal();\n"};
+  const {snapshot} = fixture(base, head, [{path: "src/source.ts", status: "modified"}]);
+  const context = await collectContext(snapshot);
+  assert.ok(context.files.some(file => file.path === "src/caller.ts"));
+  assert.equal(context.materialGap, true);
+  assert.match(context.limitations.join(" "), /unsupported_extends|unresolved_module/);
+  assert.doesNotMatch(JSON.stringify(context), /private-config-value|private-plugin-value/);
+});
+
+test("token-shaped paths and alias values never enter compiler or model context", async () => {
+  const token = "ghp_" + "a".repeat(30);
+  const base = {"src/source.ts": "export function calculateTotal() { return 1; }\n", ["src/" + token + ".ts"]: "calculateTotal();\n"};
+  const head = {...base, "tsconfig.json": JSON.stringify({compilerOptions: {paths: {[token + "/*"]: ["src/*"]}}})};
+  const {snapshot, reads} = fixture(base, head, [{path: "src/source.ts", status: "modified"}, {path: "src/" + token + ".ts", status: "modified"}]);
+  const context = await collectContext(snapshot);
+  assert.equal(reads.some(path => path.includes(token)), false);
+  assert.doesNotMatch(JSON.stringify(context), new RegExp(token));
+  assert.equal(context.materialGap, true);
+});
+
+test("symbol query offsets retain UTF16 positions and skip comments and strings", () => {
+  const text = '/* export const ignored = 1; \uD835\uDC00 */\nconst sample = "export const quoted = 1;";\nexport function calculateTotal() {}\n';
+  const query = sourceQueries([{path: "src/service.ts", text}]);
+  assert.equal(query.queries.length, 1);
+  assert.equal(text.slice(query.queries[0]!.offset, query.queries[0]!.offset + "calculateTotal".length), "calculateTotal");
+  assert.equal(query.truncated, false);
+  const many = sourceQueries([{path: "src/many.ts", text: Array.from({length: 40}, (_, i) => "export const value" + i + " = 1;").join("\n")}]);
+  assert.equal(many.queries.length, 32); assert.equal(many.truncated, true);
+  const internal = sourceQueries([{path: "changed.ts", text: "function total() { return 2; }\nexport const wrapper = () => total();"},
+    {path: "unrelated.ts", text: "export function total() { return 99; }"}], ["total"], new Set(["changed.ts"]));
+  const primary = internal.queries.filter(query => internal.primaryIds.includes(query.id));
+  assert.equal(primary.length, 1);
+  assert.equal(primary[0]!.path, "changed.ts");
+  assert.equal(primary[0]!.offset, "function ".length);
+});
 
 test("approved custom plans retain base bytes and head policy edits cannot choose plans", async () => {
   const base = {".perry.yml": 'version: 1\nreview: {planning_paths: ["architecture/**/*.md"]}\n',
@@ -154,7 +212,7 @@ test("changed imports prioritize extensionless local providers before a large un
   const {snapshot, reads} = fixture(base, head, [{path: "entry.ts", status: "modified"}]);
   const context = await collectContext(snapshot);
   assert.ok(context.files.some(file => file.path === "zulu/index.ts"));
-  assert.equal(reads.filter(key => key.startsWith("head:") && key !== "head:entry.ts").length, 64);
+  assert.equal(reads.filter(key => key.startsWith("head:") && key !== "head:entry.ts" && key !== "head:tsconfig.json").length, 64);
   assert.ok(context.limitations.some(item => item.includes("64-file scan limit")));
 });
 

@@ -23,6 +23,31 @@ function fixture(files: Record<string, string>) {
 
 const files = { "fees.ts": "// Pricing\nexport function subtotal(x) {\n  return x + 2;\n}\n", "checkout.ts": "return subtotal(amount)\n" };
 
+test("compiler references answer renamed caller questions with actual head use sites", async () => {
+  const {snapshot} = fixture({"tsconfig.json": '{"compilerOptions":{"paths":{"@api/*":["src/*"]}}}',
+    "src/service.ts": "export function calculateTotal(value: number) { return value * 2; }\n",
+    "src/barrel.ts": "export {calculateTotal as invoiceValue} from './service.js';\n",
+    "src/caller.ts": "import {invoiceValue as charge} from '@api/barrel.js';\nexport const invoice = charge(10);\n",
+    "src/shadow.ts": "export function unrelated(calculateTotal: number) { return calculateTotal; }\n"});
+  let called = false;
+  const answer = await answerQuestion(snapshot, "Where is calculateTotal called?", "fixture", () => async (_role, payload) => {
+    called = true;
+    const {excerpts} = JSON.parse(payload);
+    assert.ok(!excerpts.some((item: {path: string}) => item.path === "src/shadow.ts"));
+    const caller = excerpts.findIndex((item: {path: string; line: number}) => item.path === "src/caller.ts" && item.line === 2);
+    assert.ok(caller >= 0);
+    assert.equal(excerpts[caller].sha, snapshot.head);
+    assert.equal(excerpts[caller].ref, "head");
+    return JSON.stringify({answer: "The invoice expression references the function through the charge import alias.", citations: [caller]});
+  });
+  assert.equal(called, true);
+  assert.match(answer, /src\/caller.ts:2/);
+  assert.match(answer, /invoice = charge\(10\)/);
+  assert.ok(answer.includes(snapshot.head));
+  assert.doesNotMatch(answer, /src\/shadow|tsconfig.json/);
+  assert.match(answer, /dynamic call reachability are not included/);
+});
+
 test("custom approved planning answers cite base while code answers still cite head", async () => {
   const reads: string[] = [];
   const base = {".perry.yml": 'version: 1\nreview: {planning_paths: ["architecture/*.md"]}\n',
