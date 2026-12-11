@@ -129,7 +129,7 @@ pnpm review:fixture empty-cart --opencode-chat-model MODEL_ID
 
 Add the same flag to `pnpm review:local` or `pnpm ask:local` for your own checkout. Reviews send selected committed source, base plans and callers to the chosen provider for investigation and independent verification. Questions send the question and selected excerpts. With no model flag, assessment stays local. Perry uses the selected billing route for both passes and identifies incomplete or unavailable results.
 
-Review context follows local imports, named symbols, unchanged callers and related tests for up to three relationship hops. It includes at most six changed paths, four plans from the approved base, 24 files and 48 KiB of source. Selection is heuristic; compiler aliases, dynamic calls and Git history are not resolved. Larger changes and unavailable context remain visible as coverage gaps.
+Review context follows local imports, named symbols, unchanged callers and related tests for up to three relationship hops. It includes at most six changed paths, four plans from the approved base, 24 files and 48 KiB of source. A [bounded compiler index](docs/typescript-context.md) resolves local JavaScript/TypeScript aliases, barrels and symbol references, with heuristic fallback. External packages, dynamic calls, inherited configuration and Git history remain limited or unresolved. Larger changes and unavailable context remain visible as coverage gaps.
 
 New-file findings require a verified missing merge-base entry and an independent explanation of the introduced defect, trigger, impact and counterevidence. Exact copies and detected renames do not qualify as new-file absence evidence. Deleted-file model findings remain outside the current head-citation contract.
 
