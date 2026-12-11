@@ -25,6 +25,7 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
   const gaps = new Set<TypeScriptIndexGap>(["type_libraries_omitted"]);
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    moduleDetection: ts.ModuleDetectionKind.Force,
     noEmit: true, noLib: true, types: [], typeRoots: [], allowJs: true, checkJs: false,
     jsx: ts.JsxEmit.Preserve, allowImportingTsExtensions: true, skipLibCheck: true,
     paths: Object.fromEntries((input.aliases ?? []).map(alias => [alias.pattern, alias.targets.map(path => root + path)])),
@@ -37,7 +38,14 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
       if (text === undefined) return undefined;
       let source = sources.get(path);
       if (!source) {
-        source = ts.createSourceFile(path, text, languageVersion, true);
+        const parseOptions: ts.CreateSourceFileOptions = typeof languageVersion === "number" ? {languageVersion} : languageVersion;
+        const {setExternalModuleIndicator, ...syntaxOptions} = parseOptions;
+        source = ts.createSourceFile(path, text, syntaxOptions, true);
+        // Detect the source's own module syntax before applying the Node module boundary.
+        if (!ts.isExternalModule(source) && (source.isDeclarationFile || !/\.[cm][jt]s$/.test(path))) {
+          gaps.add("script_globals_unsupported");
+        }
+        setExternalModuleIndicator?.(source);
         sources.set(path, source);
       }
       return source;

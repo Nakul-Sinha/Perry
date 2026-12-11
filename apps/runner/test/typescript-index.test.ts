@@ -48,6 +48,41 @@ test("resolves projected aliases, renamed barrel imports and unchanged reference
   assert.ok(validateTypeScriptIndexResult(JSON.parse(JSON.stringify(result)), request));
 });
 
+test("isolates same-name plain Node files and discloses unsupported script globals", async () => {
+  for (const extension of ["js", "ts"]) {
+    const request = input({
+      ["one." + extension]: "function total() { return 1; } total();",
+      ["two." + extension]: "function total() { return 2; } total();",
+    });
+    const result = await indexTypeScript(request);
+    assert.ok(result.relations.length > 0);
+    assert.ok(result.relations.every(span => span.path === "one." + extension));
+    assert.equal(result.status, "partial");
+    assert.ok(result.gaps.includes("script_globals_unsupported"));
+  }
+});
+
+test("retains explicit module boundaries and marks ambient script declarations unsupported", async () => {
+  for (const extension of ["mjs", "cjs", "mts", "cts", "js", "ts"]) {
+    const explicit = extension === "js" || extension === "ts" ? " export {};" : "";
+    const request = input({
+      ["one." + extension]: "function total() { return 1; } total();" + explicit,
+      ["two." + extension]: "function total() { return 2; } total();" + explicit,
+    });
+    const result = await indexTypeScript(request);
+    assert.equal(result.status, "complete", extension);
+    assert.ok(result.relations.length > 0);
+    assert.ok(result.relations.every(span => span.path === "one." + extension), extension);
+    assert.deepEqual(result.gaps, ["type_libraries_omitted"]);
+  }
+  const ambient = await indexTypeScript(input({
+    "one.d.ts": "declare function total(): number;",
+    "two.d.ts": "declare function total(): number;",
+  }));
+  assert.equal(ambient.status, "partial");
+  assert.ok(ambient.gaps.includes("script_globals_unsupported"));
+});
+
 test("links static literal namespace members without matching unrelated strings", async () => {
   const request = input({
     "service.ts": "export function total() { return 1; }",
