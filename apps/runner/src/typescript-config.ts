@@ -65,10 +65,7 @@ export function projectRootAliases(text: string): TypeScriptAliasProjection {
     if (baseUrl !== undefined) {
       const fallback = basePath ? basePath + "/*" : "*";
       const wildcard = aliases.find(alias => alias.pattern === "*");
-      if (wildcard && !wildcard.targets.includes(fallback)) {
-        if (wildcard.targets.length >= 8) return empty("invalid_alias");
-        wildcard.targets.push(fallback);
-      } else if (!wildcard) {
+      if (!wildcard) {
         if (aliases.length >= 32) return empty("invalid_alias");
         aliases.push({pattern: "*", targets: [fallback]});
       }

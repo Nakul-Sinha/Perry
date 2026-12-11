@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { projectRootAliases } from "../src/typescript-config.ts";
+import { indexTypeScript } from "../src/typescript-index.ts";
 
 test("projects only local JSONC aliases including trailing commas and root-relative normalization", () => {
   const result = projectRootAliases(`{
@@ -18,7 +19,20 @@ test("projects only local JSONC aliases including trailing commas and root-relat
   assert.deepEqual(projectRootAliases('{"compilerOptions":{"baseUrl":"src"}}'),
     {aliases: [{pattern: "*", targets: ["src/*"]}], gaps: []});
   assert.deepEqual(projectRootAliases('{"compilerOptions":{"baseUrl":".","paths":{"*":["generated/*"]}}}'),
-    {aliases: [{pattern: "*", targets: ["generated/*", "*"]}], gaps: []});
+    {aliases: [{pattern: "*", targets: ["generated/*"]}], gaps: []});
+});
+
+test("base-directory lookup resolves bare imports without overriding explicit paths matches", async () => {
+  const files = [{path: "src/api.ts", text: "export const value = 1;"},
+    {path: "src/main.ts", text: "import {value} from 'api'; export const result = value;"}];
+  const request = {schema: 1 as const, ref: "head" as const, sha: "a".repeat(40), files, queries: []};
+  const base = projectRootAliases('{"compilerOptions":{"baseUrl":"src"}}');
+  const resolved = await indexTypeScript({...request, aliases: base.aliases});
+  assert.ok(resolved.imports.some(edge => edge.path === "src/main.ts" && edge.targetPath === "src/api.ts"));
+  const explicit = projectRootAliases('{"compilerOptions":{"baseUrl":"src","paths":{"*":["missing/*"]}}}');
+  const missing = await indexTypeScript({...request, aliases: explicit.aliases});
+  assert.deepEqual(missing.imports, []);
+  assert.ok(missing.gaps.includes("unresolved_module"));
 });
 
 test("inherited configuration and project references cannot silently invent an effective alias", () => {
