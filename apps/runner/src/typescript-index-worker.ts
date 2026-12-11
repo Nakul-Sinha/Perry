@@ -72,11 +72,35 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
   const canonical = (symbol: ts.Symbol): ts.Symbol => {
     const cached = aliases.get(symbol);
     if (cached) return cached;
-    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    let target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    const roots = checker.getRootSymbols(target);
+    if (roots.length === 1) target = roots[0]!;
+    else if (roots.length > 1) gaps.add("unsupported_reference");
     aliases.set(symbol, target);
     return target;
   };
-  const nodes: ts.Identifier[] = [];
+  const nodes: (ts.Identifier | ts.StringLiteralLike | ts.NumericLiteral)[] = [];
+  const literal = (node: ts.Node): ts.StringLiteralLike | ts.NumericLiteral | undefined => {
+    while (ts.isParenthesizedExpression(node)) node = node.expression;
+    return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node : undefined;
+  };
+  const symbolAt = (node: typeof nodes[number]) => {
+    const symbol = checker.getSymbolAtLocation(node);
+    if (ts.isIdentifier(node)) return symbol;
+    let wrapped: ts.Node = node;
+    while (ts.isParenthesizedExpression(wrapped.parent)) wrapped = wrapped.parent;
+    const parent = wrapped.parent;
+    let receiver: ts.Expression | undefined;
+    let destructured = false;
+    if (ts.isElementAccessExpression(parent) && parent.argumentExpression === wrapped) receiver = parent.expression;
+    if (ts.isComputedPropertyName(parent) && ts.isBindingElement(parent.parent)
+      && ts.isObjectBindingPattern(parent.parent.parent) && ts.isVariableDeclaration(parent.parent.parent.parent)) {
+      receiver = parent.parent.parent.parent.initializer;
+      destructured = true;
+    }
+    if (symbol && !destructured) return symbol;
+    return receiver ? checker.getPropertyOfType(checker.getTypeAtLocation(receiver), node.text) : symbol;
+  };
   let visited = 0;
   let stopped = false;
   const seen = new Set<string>();
@@ -99,7 +123,11 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
   const visit = (node: ts.Node) => {
     if (stopped) return;
     if (++visited > typescriptIndexLimits.nodes) { gaps.add("node_budget"); stopped = true; return; }
-    if (ts.isIdentifier(node)) nodes.push(node);
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) nodes.push(node);
+    if ((ts.isElementAccessExpression(node) && !literal(node.argumentExpression))
+      || (ts.isComputedPropertyName(node) && !literal(node.expression))
+      || (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.propertyName)
+      || ts.isShorthandPropertyAssignment(node)) gaps.add("unsupported_reference");
     let specifier: ts.StringLiteralLike | undefined;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) specifier = node.moduleSpecifier;
@@ -126,7 +154,7 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
   for (const query of input.queries) {
     const node = nodes.find(node => node.getSourceFile().fileName === root + query.path
       && node.getStart() <= query.offset && node.getEnd() > query.offset);
-    const symbol = node && checker.getSymbolAtLocation(node);
+    const symbol = node && symbolAt(node);
     if (!symbol) { gaps.add("unresolved_symbol"); continue; }
     const target = canonical(symbol);
     const declarations = target.declarations?.filter(declaration => relative(declaration.getSourceFile().fileName) !== undefined);
@@ -138,15 +166,15 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
       const name = "name" in declaration ? declaration.name as ts.Node | undefined : undefined;
       add("declaration", name ?? declaration, query.id);
     }
-    if (target !== symbol) add("alias", node!, query.id);
+    if (symbol.flags & ts.SymbolFlags.Alias) add("alias", node!, query.id);
   }
   for (const node of nodes) {
-    const symbol = checker.getSymbolAtLocation(node);
+    const symbol = symbolAt(node);
     if (!symbol) continue;
     const target = canonical(symbol);
     const ids = queries.get(target);
     if (!ids) continue;
-    for (const id of ids) add(target !== symbol ? "alias" : "reference", node, id);
+    for (const id of ids) add(symbol.flags & ts.SymbolFlags.Alias ? "alias" : "reference", node, id);
   }
   result.gaps = [...gaps];
   // Omitted standard libraries are a permanent scope note, not evidence of full typechecking.

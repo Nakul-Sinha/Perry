@@ -9,7 +9,7 @@ export const typescriptIndexLimits = {
 } as const;
 const gapNames = [
   "type_libraries_omitted", "invalid_input", "source_budget", "reference_budget", "node_budget",
-  "unsupported_syntax", "unresolved_module", "unresolved_symbol", "dynamic_import",
+  "unsupported_syntax", "unsupported_reference", "unresolved_module", "unresolved_symbol", "dynamic_import",
   "timeout", "cancelled", "worker_failure", "invalid_worker_reply",
 ] as const;
 export type TypeScriptIndexGap = typeof gapNames[number];

@@ -48,6 +48,64 @@ test("resolves projected aliases, renamed barrel imports and unchanged reference
   assert.ok(validateTypeScriptIndexResult(JSON.parse(JSON.stringify(result)), request));
 });
 
+test("links static literal namespace members without matching unrelated strings", async () => {
+  const request = input({
+    "service.ts": "export function total() { return 1; }",
+    "caller.ts": "import * as service from './service.js'; service['total']();",
+    "template.ts": "import * as service from './service.js'; service[`total`]();",
+    "parenthesized.ts": "import * as service from './service.js'; service[('total')]();",
+    "destructured.ts": "import * as service from './service.js'; const {['total']: charge} = service; charge();",
+    "unrelated.ts": "export const label = 'total';",
+    "other.ts": "export const other = {total() {return 9;}}; other['total']();",
+  });
+  const result = await indexTypeScript(request);
+  assert.equal(result.status, "complete");
+  assert.ok(result.relations.some(span => span.path === "caller.ts"
+    && request.files[1]!.text.slice(span.start, span.end) === "'total'"));
+  assert.deepEqual(["template.ts", "parenthesized.ts", "destructured.ts"]
+    .filter(path => !result.relations.some(span => span.path === path)), []);
+  assert.ok(!result.relations.some(span => span.path === "unrelated.ts"));
+  assert.ok(!result.relations.some(span => span.path === "other.ts"));
+});
+
+test("links quoted module names and numeric property references by compiler identity", async () => {
+  const named = input({
+    "service.ts": "function total() {return 1;} export {total as 'sum-total'};",
+    "caller.ts": "import {'sum-total' as charge} from './service.js'; charge();",
+    "unrelated.ts": "export const text = 'sum-total';",
+  }, "service.ts", "sum-total");
+  const exported = await indexTypeScript(named);
+  assert.equal(exported.status, "complete");
+  assert.ok(exported.relations.some(span => span.path === "caller.ts"
+    && named.files[1]!.text.slice(span.start, span.end) === "'sum-total'"));
+  assert.ok(!exported.relations.some(span => span.path === "unrelated.ts"));
+  const numeric = input({
+    "service.ts": "export const service = {0() {return 1;}};",
+    "caller.ts": "import {service} from './service.js'; service[0]();",
+  }, "service.ts", "0");
+  const property = await indexTypeScript(numeric);
+  assert.equal(property.status, "complete");
+  assert.ok(property.relations.some(span => span.path === "caller.ts"
+    && numeric.files[1]!.text.slice(span.start, span.end) === "0"));
+});
+
+test("marks omitted computed and dual-role references as partial instead of complete", async () => {
+  for (const code of [
+    "const key = 'total'; service[key]();",
+    "const key = 'total'; service[`${key}`]();",
+    "const {total} = service; total();",
+    "const total = service.total; export const values = {total};",
+  ]) {
+    const request = input({
+      "service.ts": "export function total() {return 1;}",
+      "caller.ts": "import * as service from './service.js'; " + code,
+    });
+    const result = await indexTypeScript(request);
+    assert.equal(result.status, "partial", code);
+    assert.ok(result.gaps.includes("unsupported_reference"), code);
+  }
+});
+
 test("retains exact case-sensitive paths and UTF16 offsets for Unicode source", async () => {
   const request = input({
     "src/caf\u00e9.ts": "/* \uD835\uDC00 */ export const total = 2;",
