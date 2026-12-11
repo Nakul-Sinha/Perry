@@ -111,13 +111,13 @@ test("the provider sees filtered excerpts and selects actual deduplicated citati
 test("invalid citations, sensitive answers and missing evidence suppress unsupported claims", async () => {
   const { snapshot } = fixture(files);
   for (const reply of [
-    { answer: "unsupported", citations: [10] }, { answer: "unsupported", citations: ["0"] },
-    { answer: "unsupported", citations: [-1, 0] }, { answer: "unsupported", citations: [] },
+    { answer: "fixture-unverified-answer", citations: [10] }, { answer: "fixture-unverified-answer", citations: ["0"] },
+    { answer: "fixture-unverified-answer", citations: [-1, 0] }, { answer: "fixture-unverified-answer", citations: [] },
     { answer: 'password = "private-answer"', citations: [0] },
   ]) {
     const answer = await answerQuestion(snapshot, "subtotal", "fixture", () => async () => JSON.stringify(reply));
     assert.match(answer, /did not establish an answer/);
-    assert.doesNotMatch(answer, /unsupported|private-answer/);
+    assert.doesNotMatch(answer, /fixture-unverified-answer|private-answer/);
   }
   const noSource = await answerQuestion(snapshot, "unknown_field", "fixture", () => { throw new Error("Unexpected provider"); });
   assert.match(noSource, /did not establish an answer/);
