@@ -268,12 +268,23 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     && refs.get("head") === added.head && shaPattern.test(added.mergeBase) && added.head !== added.mergeBase
     && (!refs.has("merge_base") || refs.get("merge_base") === added.mergeBase) && !paths.has("merge_base:" + added.path));
   const attestedRenames = renamedProof && renamedProofs.get(renamedProof) || [];
-  if (attestedRenames.some(pair => (context.includes(pair.file) || context.includes(pair.prior)) && !liveRename(pair, context))) {
+  if (attestedRenames.some(pair => context.some(file => file === pair.file || file === pair.prior
+    || file.path === pair.path || file.path === pair.previousPath) && !liveRename(pair, context))) {
     gaps.add("Attested renamed-source evidence changed or left its original source scope.");
     return result();
   }
   const renames = attestedRenames.filter(pair => liveRename(pair, context)
     && refs.get("head") === pair.head && refs.get("merge_base") === pair.mergeBase);
+  const sourceTable = context.map(file => ({file, path: file.path, ref: file.ref, sha: file.sha, text: file.text, changed: file.changed}));
+  function assertRenameScope() {
+    if (!renames.length) return;
+    if (context.length !== sourceTable.length || sourceTable.some((entry, index) => context[index] !== entry.file
+      || entry.file.path !== entry.path || entry.file.ref !== entry.ref || entry.file.sha !== entry.sha
+      || entry.file.text !== entry.text || entry.file.changed !== entry.changed)) {
+      gaps.add("Attested renamed-source context changed while model evidence was pending.");
+      throw new Error();
+    }
+  }
   const hasBaseline = additions.length || renames.length || context.some(file => file.ref === "head" && file.changed && paths.has("merge_base:" + file.path));
   if (!hasBaseline) {
     gaps.add("No changed head file has matching merge-base source or verified added-file absence for model verification.");
@@ -281,17 +292,21 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
   }
 
   async function request(role: Role, claims?: object[]) {
+    assertRenameScope();
     const verifiedAdditions = additions.map(added => ({file:context.indexOf(added.file), path:added.path, head:added.head, mergeBase:added.mergeBase, absence:"verified"}));
     const verifiedRenames = renames.filter(pair => liveRename(pair, context)).map(pair => ({file: context.indexOf(pair.file), priorFile: context.indexOf(pair.prior),
       path: pair.path, previousPath: pair.previousPath, head: pair.head, mergeBase: pair.mergeBase}));
     const request = payloadWithHistory({files: context, claims, checksRun, verifiedAdditions, verifiedRenames}, history);
     for (const note of request.limitations) gaps.add(note);
     if (Buffer.byteLength(request.payload) > maxPayload) throw new Error();
-    return readReply(await call(role, request.payload));
+    const response = await call(role, request.payload);
+    assertRenameScope();
+    return readReply(response);
   }
   let stage: Role = "investigator";
   try {
     const proposal = await request(stage);
+    assertRenameScope();
     if (!Array.isArray(proposal.candidates) || typeof proposal.incomplete !== "boolean") throw new Error();
     assessed = true;
     if (proposal.incomplete || proposal.candidates.length > maxCases) gaps.add("The investigation left part of the supplied context unresolved.");
@@ -306,6 +321,7 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     stage = "verifier";
     const claims = cases.map(({ title, trigger, impact }, index) => ({ index, title, trigger, impact }));
     const review = await request(stage, claims);
+    assertRenameScope();
     if (!Array.isArray(review.decisions) || review.decisions.length !== cases.length) throw new Error();
     const decisions = new Map<number, Record<string, unknown>>();
     for (const verdict of review.decisions) {

@@ -180,6 +180,57 @@ test("source mutation during provider calls cannot fall back to a fabricated sam
   }
 });
 
+test("replacing both attested entries in flight cannot gain same-path fallback authority", async () => {
+  for (const stage of ["investigator", "verifier"]) {
+    const f = fixture(); const verified = await verifyRenamedSources(f.snapshot, f.files);
+    const item = claim(f.files);
+    const result = await investigate(f.files, async role => {
+      if (role === stage) {
+        f.files[0] = {...f.files[0]!, path};
+        f.files[1] = {...f.files[1]!};
+      }
+      return reply(role, item);
+    }, undefined, [], undefined, undefined, verified.proof);
+    assert.deepEqual(result.findings, []);
+    assert.ok(result.limitations.length);
+  }
+});
+
+test("known rename scope cannot be replayed as a cloned same-path table before investigation", async () => {
+  const f = fixture(); const verified = await verifyRenamedSources(f.snapshot, f.files);
+  f.files[0] = {...f.files[0]!, path};
+  f.files[1] = {...f.files[1]!};
+  const item = {...claim(fixture().files)};
+  let calls = 0;
+  const result = await investigate(f.files, async role => {calls++; return reply(role, item);},
+    undefined, [], undefined, undefined, verified.proof);
+  assert.equal(calls, 0);
+  assert.deepEqual(result.findings, []);
+});
+
+test("stable mixed rename and same-path witnesses retain their separate baselines", async () => {
+  const f = fixture();
+  const same: ContextFile[] = [
+    {path: "same.ts", ref: "merge_base", sha: mergeBase, changed: true, text: "export const value = 1;"},
+    {path: "same.ts", ref: "head", sha: head, changed: true, text: "export const value = 2;"},
+  ];
+  f.files.push(...same);
+  const verified = await verifyRenamedSources(f.snapshot, f.files);
+  const moved = claim(f.files);
+  const modified = {...moved, title: "Changed same-path value", cause: {file: 4, line: 1, quote: same[1]!.text}, prior: {file: 3, line: 1, quote: same[0]!.text}};
+  const result = await investigate(f.files, async role => JSON.stringify(role === "investigator"
+    ? {candidates: [moved, modified], incomplete: false}
+    : {decisions: [moved, modified].map((item, index) => ({index, verdict: "accept", reason: "Independent source comparison.", cause: item.cause, prior: item.prior}))}),
+  undefined, [], undefined, undefined, verified.proof);
+  assert.deepEqual(result.findings.map(finding => finding.evidence.path), [path, "same.ts"]);
+  const local = {...modified, cause: {...modified.cause, file: 1}, prior: {...modified.prior, file: 0}};
+  for (const token of [undefined, verified.proof]) {
+    const legacy = await investigate(same, async role => reply(role, local), undefined, [], undefined, undefined, token);
+    assert.equal(legacy.findings.length, 1);
+    assert.deepEqual(legacy.limitations, []);
+  }
+});
+
 test("fresh verification must cite the attested prior path and exact lines", async () => {
   for (const bad of [
     {file: 0, line: 2, quote: "invented source"},
