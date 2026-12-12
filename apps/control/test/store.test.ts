@@ -134,10 +134,12 @@ test("PostgreSQL mention queue", { skip: !connectionString }, async t => {
       });
       const stopped = assert.rejects(crashed, /session closed/);
       await entered.promise;
-      const killed = await admin.query(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1", [applicationName],
+      // Confirm backend exit before attempting to reacquire its session locks.
+      const killed = await admin.query<{terminated: boolean}>(
+        "SELECT pg_terminate_backend(pid, 2000) AS terminated FROM pg_stat_activity WHERE application_name = $1", [applicationName],
       );
       assert.equal(killed.rowCount, 1);
+      assert.equal(killed.rows[0]?.terminated, true);
       await stopped;
       await assert.rejects(stale!.saveResult({ commit: "stale" }), /session closed/);
       await success(other, async (_r, job) => {
