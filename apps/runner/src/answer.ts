@@ -4,6 +4,7 @@ import { typescriptIndexLimits } from "./typescript-index.ts";
 import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { anthropicBackend } from "./model-review.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
+import { collectHistory, historicalQuestion, historyPath, payloadWithHistory, type HistoryExcerpt } from "./history-context.ts";
 
 const stop = new Set("what where when why how who does do did is are was were has have it its in to at as of be by for on the a an and or with that this which file code about from tell me show would could can please function repo repository".split(" "));
 type Excerpt = { path: string; ref: Revision; sha: string; line: number; endLine: number; text: string; score: number };
@@ -29,18 +30,19 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   const heading = "## Perry answer\n\nReviewed commit " + literal(snapshot.head) + ".";
   const unable = heading + "\n\nThe available source did not establish an answer. Try a symbol, filename or more specific question.";
   if (!question.trim() || question.length > 1600 || sensitive(question)) return unable;
+  const historical = historicalQuestion(question);
   const terms = [...new Set(question.toLowerCase().match(/[a-z0-9_$][a-z0-9_$.-]*/g) ?? [])]
     .map(term => term.replace(/[.-]+$/, "")).filter(term => term.length > 1 && !stop.has(term)).slice(0, 12);
-  if (!terms.length || !snapshot.listPaths) return unable;
-  let paths;
+  if (!terms.length || (!snapshot.listPaths && !historical)) return unable;
+  let paths: {path: string; ref: Revision}[] = [];
   try {
-    paths = (await snapshot.listPaths("head")).filter(path => questionPath(path, policy) && !containsSensitiveText(path)
+    paths = (await snapshot.listPaths?.("head") ?? []).filter(path => questionPath(path, policy) && !containsSensitiveText(path)
       && !(policy && isPlanningPath(path, policy))).map(path => ({path, ref: "head" as Revision}));
-    if (policy) paths.push(...(await snapshot.listPaths("base")).filter(path => isPlanningPath(path, policy)
+    if (policy) paths.push(...(await snapshot.listPaths?.("base") ?? []).filter(path => isPlanningPath(path, policy)
       && !containsSensitiveText(path)).map(path => ({path, ref: "base" as Revision})));
   } catch {
     signal?.throwIfAborted();
-    return unable;
+    if (!historical) return unable;
   }
   const changed = new Set(snapshot.changes.map(change => change.path));
   const priority = (path: string) => (changed.has(path) ? 2 : 0) + (terms.some(term => path.toLowerCase().includes(term)) ? 4 : 0);
@@ -112,30 +114,44 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
       }
     }
   }
-  const contextNote = contextNotes.length ? "\n\n" + [...new Set(contextNotes)].join("\n\n") : "";
+  const history = historical ? await collectHistory(snapshot,
+    [...snapshot.changes.flatMap(change => [change.previousPath ?? change.path, change.path]), ...paths.filter(item => item.ref === "head").map(item => item.path)]
+      .filter(historyPath).sort((a, b) => priority(b) - priority(a) || a.localeCompare(b)), signal) : undefined;
+  if (history) contextNotes.push(...history.limitations);
+  let contextNote = contextNotes.length ? "\n\n" + [...new Set(contextNotes)].join("\n\n") : "";
   const excerpts = hits.sort((a, b) => b.score - a.score).slice(0, 5);
-  if (!excerpts.length) return unable + contextNote;
-  let message = "Matching committed source";
-  let selected = excerpts;
+  if (!excerpts.length && !history?.excerpts.length) return unable + contextNote;
+  const fallback = history?.excerpts.length ? "Matching bounded historical source" : "Matching committed source";
+  let message = fallback;
+  let selected: (Excerpt | HistoryExcerpt)[] = history?.excerpts.length ? history.excerpts : excerpts;
   if (model) {
     try {
-      const raw = await connect(model)("question", JSON.stringify({question, excerpts, contextLimitations: contextNotes}));
+      const request = payloadWithHistory({question, excerpts, contextLimitations: contextNotes}, history);
+      contextNotes.push(...request.limitations);
+      contextNote = "\n\n" + [...new Set(contextNotes)].join("\n\n");
+      if (Buffer.byteLength(request.payload) > 96 * 1024) return unable + contextNote;
+      const raw = await connect(model)("question", request.payload);
       signal?.throwIfAborted();
       if (Buffer.byteLength(raw) > 8000) return unable + contextNote;
       const reply = JSON.parse(raw);
+      const historyCitations: unknown = reply?.historyCitations ?? [];
       if (typeof reply?.answer !== "string" || !reply.answer.trim() || reply.answer.length > 1000
-        || sensitive(reply.answer) || !Array.isArray(reply.citations) || !reply.citations.length
-        || !reply.citations.every((n: unknown) => typeof n === "number" && Number.isInteger(n) && !!excerpts[n])) return unable + contextNote;
+        || sensitive(reply.answer) || !Array.isArray(reply.citations) || !Array.isArray(historyCitations)
+        || !reply.citations.length && !historyCitations.length
+        || !reply.citations.every((n: unknown) => typeof n === "number" && Number.isInteger(n) && !!excerpts[n])
+        || !historyCitations.every((n: unknown) => historical && request.included && typeof n === "number" && Number.isInteger(n) && !!history?.excerpts[n])) return unable + contextNote;
       selected = [...new Set<number>(reply.citations)].map(i => excerpts[i]!);
+      selected.push(...[...new Set<number>(historyCitations)].map(i => history!.excerpts[i]!));
       message = literal(reply.answer);
     } catch (error) {
       signal?.throwIfAborted();
-      message = error instanceof NativeClaudeUnavailable ? error.message + " Matching committed source"
-        : "The model answer was unavailable. Matching committed source";
+      message = error instanceof NativeClaudeUnavailable ? error.message + " " + fallback
+        : "The model answer was unavailable. " + fallback;
     }
   }
   return heading + "\n\n" + message + "\n\n" + selected.map(x => {
     const range = x.endLine === x.line ? String(x.line) : x.line + "-" + x.endLine;
-    return "- " + literal(x.path + ":" + range) + " at " + literal(x.ref + " " + x.sha) + " " + literal(x.text);
+    return "- " + literal(x.path + ":" + range) + " at " + literal(x.ref + " " + x.sha)
+      + (x.ref === "history" ? " " + literal(x.side + " change " + x.changeSha + " from parent " + x.parent) : "") + " " + literal(x.text);
   }).join("\n") + contextNote;
 }

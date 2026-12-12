@@ -4,6 +4,7 @@ import { verifyAddedSources, type ContextFile } from "./model-review.ts";
 import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { indexTypeScript, typescriptIndexLimits, type TypeScriptIndexInput } from "./typescript-index.ts";
 import { projectRootAliases } from "./typescript-config.ts";
+import { collectHistory } from "./history-context.ts";
 
 const code = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
 const plan = /^(?:docs\/(?:plans?\/|adr\/)[^/]+|docs\/(?:plan|project idea)|(?:plan|project idea))\.md$/i;
@@ -257,7 +258,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     limitations.add("The repository inventory was unavailable for related source or approved plans.");
   }
   limitations.add("Model context is limited to 24 files and 48 KiB, including six changed paths, four base plans and three local relationship hops.");
-  limitations.add("Exact source search remains a heuristic fallback for unavailable module aliases and symbol relations; dynamic imports, dynamic dispatch and recent Git history are not resolved.");
+  limitations.add("Exact source search remains a heuristic fallback for unavailable module aliases and symbol relations; dynamic imports and dynamic dispatch are not resolved, and recent Git history is limited to separately labeled pre-change excerpts.");
   const additions = await verifyAddedSources(snapshot, files);
   signal?.throwIfAborted();
   for (const gap of additions.limitations) limitations.add(gap);
@@ -267,5 +268,8 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   if (snapshot.changes.some(change => change.status === "deleted")) {
     limitations.add("Model findings for deleted source are not supported by the current head-citation contract.");
   }
-  return { files, limitations: [...limitations], addedProof: additions.proof, materialGap: planningGap || compilerGap };
+  const history = await collectHistory(snapshot, files.filter(file => file.ref === "head" && file.changed)
+    .map(file => snapshot.changes.find(change => change.path === file.path)?.previousPath ?? file.path), signal);
+  for (const note of history.limitations) limitations.add(note);
+  return { files, history, limitations: [...limitations], addedProof: additions.proof, materialGap: planningGap || compilerGap };
 }
