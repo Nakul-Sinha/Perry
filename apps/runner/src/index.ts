@@ -135,7 +135,7 @@ async function run(args: string[]) {
     if (selection && policy.policy) {
       const context = await collectContext(snapshot, policy.policy, stopped.signal);
       policyGap ||= context.materialGap;
-      const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof, context.history);
+      const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof, context.history, context.renamedProof);
       stopped.signal.throwIfAborted();
       limitations[0] = "Local preview with bounded source and no live GitHub prerequisites.";
       limitations.push("Requested " + selection.label + " model: " + selection.model + ".", ...context.limitations,

@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { Revision, Snapshot } from "./contracts.ts";
-import { verifyAddedSources, type ContextFile } from "./model-review.ts";
+import { verifyAddedSources, verifyRenamedSources, type ContextFile } from "./model-review.ts";
 import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { indexTypeScript, typescriptIndexLimits, type TypeScriptIndexInput } from "./typescript-index.ts";
 import { projectRootAliases } from "./typescript-config.ts";
@@ -262,8 +262,11 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   const additions = await verifyAddedSources(snapshot, files);
   signal?.throwIfAborted();
   for (const gap of additions.limitations) limitations.add(gap);
+  const renames = await verifyRenamedSources(snapshot, files, signal);
+  signal?.throwIfAborted();
+  for (const gap of renames.limitations) limitations.add(gap);
   if (snapshot.changes.some(change => change.status === "added")) {
-    limitations.add("Exact copies and detected renames are not verified additions. Modified copies and moved logic still require independent introduction evidence.");
+    limitations.add("Exact copies and detected renames are not verified additions. Only host-verified rename mappings can establish old-path source; other moved logic still requires independent introduction evidence.");
   }
   if (snapshot.changes.some(change => change.status === "deleted")) {
     limitations.add("Model findings for deleted source are not supported by the current head-citation contract.");
@@ -271,5 +274,6 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   const history = await collectHistory(snapshot, files.filter(file => file.ref === "head" && file.changed)
     .map(file => snapshot.changes.find(change => change.path === file.path)?.previousPath ?? file.path), signal);
   for (const note of history.limitations) limitations.add(note);
-  return { files, history, limitations: [...limitations], addedProof: additions.proof, materialGap: planningGap || compilerGap };
+  return { files, history, limitations: [...limitations], addedProof: additions.proof, renamedProof: renames.proof,
+    materialGap: planningGap || compilerGap || renames.limitations.length > 0 };
 }
