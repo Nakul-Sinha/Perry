@@ -67,8 +67,10 @@ function parseModule(path: string, source: string): Module {
   // An unsupported spelling of a previous import could be equivalent to a
   // current literal specifier after URL resolution. Keep its origin unknown.
   const hasUnsupportedImports = ast.body.some(node => node.type === "ExportNamedDeclaration" && !!node.source || node.type === "ImportDeclaration"
-    && node.specifiers.some(spec => spec.type !== "ImportNamespaceSpecifier")
-    && (!localTarget(path, node.source.value) || node.attributes?.length));
+    && (node.specifiers.some(spec => spec.type !== "ImportNamespaceSpecifier")
+      && (!localTarget(path, node.source.value) || node.attributes?.length)
+      || node.specifiers.some(spec => spec.type === "ImportSpecifier"
+        && (spec.imported.type !== "Identifier" || !named.test(spec.imported.name)))));
   for (const local of forwarded) {
     if (importedLocals.has(local)) simple = false;
   }
@@ -129,13 +131,32 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
     });
   }
 
+  function recordDeleted(path: string, {target, line}: Binding) {
+    const id = "esm-deleted-module:" + target;
+    if (!findings.has(id)) findings.set(id, {
+      id, title: "Deleted module still imported", severity: "medium",
+      trigger: "Load " + path + " directly with Node ESM.",
+      impact: target + " was a regular module at merge base " + snapshot.merge_base
+        + " and is missing at head. The unchanged consumer still imports it, so module linking fails.",
+      fix: "Restore " + target + " or update its consumers to the intended existing module.",
+      evidence: {sha: snapshot.head, path, line},
+    });
+  }
+
   const hasDeletedPaths = snapshot.changes.some(change => change.status === "deleted");
-  const relevant = snapshot.changes.filter(change => supportedModule(change.path) && ["added", "modified"].includes(change.status));
+  const relevant = snapshot.changes.filter(change => supportedModule(change.path) && ["added", "modified", "deleted"].includes(change.status));
   if (relevant.length) limits.add("Import checking follows simple named relative .mjs bindings in eligible source files. Other module resolution and execution remain unassessed.");
   if (relevant.length > 24) limits.add(budget);
   const removed = new Map<string, Set<string>>();
+  const deleted = new Map<string, Set<string>>();
   for (const { path, status } of relevant.slice(0, 24)) {
     const current = await load("head", path);
+    if (status === "deleted") {
+      const prior = await load("merge_base", path);
+      if (current === "missing" && typeof prior === "object" && prior.exports) deleted.set(path, prior.exports);
+      else limits.add(unavailable);
+      continue;
+    }
     if (typeof current === "string") continue;
     if (status === "modified") {
       const prior = await load("merge_base", path);
@@ -175,7 +196,7 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
       record(path, binding, existed);
     }
   }
-  if (removed.size) {
+  if (removed.size || deleted.size) {
     const inventory = await snapshot.listPaths?.("head").catch(() => undefined);
     if (!inventory) {
       limits.add("The head inventory was unavailable for the unchanged importer check.");
@@ -192,6 +213,16 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
           if (!binding.check) continue;
           if (importsLeft-- <= 0) { limits.add(budget); break; }
           if (removed.get(binding.target)?.has(binding.name)) record(path, binding, true);
+          const priorExports = deleted.get(binding.target);
+          if (!priorExports?.has(binding.name)) continue;
+          const priorConsumer = await load("merge_base", path);
+          if (typeof priorConsumer === "string") {limits.add(unavailable); continue;}
+          if (priorConsumer.hasUnsupportedImports) {limits.add(unavailable); continue;}
+          const existed = priorConsumer.imports.some(prior => prior.check && prior.target === binding.target
+            && prior.name === binding.name && prior.line === binding.line);
+          if (existed && priorConsumer.imports.filter(prior => prior.target === binding.target).every(prior => priorExports.has(prior.name))) {
+            recordDeleted(path, binding);
+          }
         }
       }
     }

@@ -44,6 +44,54 @@ test("an added named import is verified against an unchanged provider", async ()
   assert.ok(reads.includes("head:" + target));
 });
 
+test("a deleted provider blocks an unchanged named importer with actual head evidence", async () => {
+  const result = await review({[path]: use, [target]: valid}, {[path]: use}, [target]).run();
+  assert.equal(result.findings.length, 1);
+  assert.deepEqual(result.findings[0]!.evidence, {sha: "3".repeat(40), path, line: 1});
+  assert.equal(result.findings[0]!.id, "esm-deleted-module:" + target);
+  assert.match(result.findings[0]!.impact, /missing at head/);
+  assert.match(result.findings[0]!.impact, /merge base/);
+  assert.match(result.findings[0]!.fix, /Restore|restore/);
+});
+
+test("deleted-provider attribution requires a valid baseline binding and true head absence", async () => {
+  for (const provider of [missing, {kind: "missing"}, {kind: "unavailable", reason: "fixture"},
+    "export const price = ;", "export * from './more.mjs';"] as (string | BlobRead)[]) {
+    const before: Files = {[path]: use, [target]: provider};
+    assert.deepEqual((await review(before, {[path]: use}, [target]).run()).findings, []);
+  }
+  const blocked = review({[path]: use, [target]: valid}, {[path]: use, [target]: {kind: "unavailable", reason: "fixture"}}, [target]);
+  blocked.snapshot.changes[0]!.status = "deleted";
+  assert.deepEqual((await blocked.run()).findings, []);
+  assert.deepEqual((await review({[path]: use, [target]: valid}, {}, [target, path]).run()).findings, []);
+});
+
+test("deleted-provider reports share a root cause and do not promote a broken baseline", async () => {
+  const also = "src/checkout.mjs";
+  const before = {[path]: use, [also]: use, [target]: valid};
+  const result = await review(before, {[path]: use, [also]: use}, [target]).run();
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0]!.id, "esm-deleted-module:" + target);
+  const broken = use + "\nimport { absent } from './library.mjs';";
+  assert.deepEqual((await review({[path]: broken, [target]: valid}, {[path]: broken}, [target]).run()).findings, []);
+  for (const consumer of ["import price from './library.mjs';", "import * as prices from './library.mjs';",
+    "export {price} from './library.mjs';", "import { 'price' as amount } from './library.mjs';"]) {
+    assert.deepEqual((await review({[path]: consumer, [target]: valid}, {[path]: consumer}, [target]).run()).findings, []);
+  }
+});
+
+test("updating the consumer and unavailable baseline evidence cannot assert deleted exposure", async () => {
+  const replacement = "export const total = 10;";
+  assert.deepEqual((await review({[path]: use, [target]: valid}, {[path]: replacement}, [target, path]).run()).findings, []);
+  const blocked = review({[path]: {kind: "unavailable", reason: "fixture"}, [target]: valid}, {[path]: use}, [target]);
+  const result = await blocked.run();
+  assert.deepEqual(result.findings, []);
+  assert.match(result.limitations.join(" "), /unavailable/);
+  const noInventory = review({[path]: use, [target]: valid}, {[path]: use}, [target]);
+  delete noInventory.snapshot.listPaths;
+  assert.match((await noInventory.run()).limitations.join(" "), /head inventory was unavailable/);
+});
+
 test("an old import is a regression only when the base provider supported it", async () => {
   for (const [beforeProvider, count] of [[valid, 1], [missing, 0], ["export * from './more.mjs';", 0]] as const) {
     const { run, reads } = review(

@@ -27,4 +27,4 @@ node --test --test-concurrency=1 apps/runner/test/model-renamed.test.ts apps/run
 
 The public CLI controls use actual temporary Git repositories and simulated provider responses. They cover an introduced regression, an unchanged pre-existing defect, a retained-source exact copy, a forged provider mapping and source withheld by bounds. The regression updates its caller to the new module path. Later fixes, dirty files, branch switches and Git replacement objects must not change the pinned evidence.
 
-The final focused audit at `40cb461` passed 44 cases. Integrated verification and CI status are recorded in the [execution ledger](v1-execution-plan.md#current-handoff). These fixtures do not establish live model quality or competitor parity.
+The final focused audit at `40cb461` passed 44 cases. [PR #30](https://github.com/Nakul-Sinha/Perry/pull/30) merged as `f47b280` after CI passed 430 tests with three platform skips and the Linux sandbox checks. Frozen install, actual TS7 typecheck, build and a compiled CLI regression also passed. These fixtures do not establish live model quality or competitor parity.
