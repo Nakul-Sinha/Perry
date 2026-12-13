@@ -13,7 +13,7 @@ Application callers must decode untrusted data with `parseAssessment`. The expor
 
 ## Immutable source assessment
 
-Version `1.0` stores flat `status` and `reason`, a pinned `snapshot` with `base`, `head`, `merge_base` and change inventory, technical changes, accepted findings, per-file coverage, source manifests, structured checks, limitations, unresolved material risk and provenance.
+Version `1.1` stores flat `status` and `reason`, a pinned `snapshot` with `base`, `head`, `merge_base` and change inventory, technical changes, accepted findings, per-file coverage, source manifests, structured checks, limitations, unresolved material risk and provenance. Legacy `1.0` input stays readable without changing its version or inventing new check fields.
 
 Each changed path has exactly one coverage disposition and reason. Incomplete coverage has a material gap. Completed status cannot coexist with a material gap or unresolved risk, and a nonempty inventory cannot become completed when every path was excluded. Checked paths alone never promote partial status to completed.
 
@@ -24,6 +24,8 @@ The source factory must derive inventory, source records and line counts from ac
 For a [host-verified changed rename](renamed-source-review.md), investigation can validate prior behavior at the old merge-base path while keeping the accepted cause at the new head path. The rendered explanation names that old-path prior. This does not add historical source-span kinds to the assessment wire contract, and separate history excerpts cannot substitute for the verified mapping.
 
 The current check shape records an isolated Node test's revision, SHA, test path, optional module path, pinned image, profile, status and detail. A failed, timed-out or unavailable selected head check is unresolved runtime risk, even if a producer omits that flag. It prevents completed status and caps readiness at provisional HOLD without inventing a new bug. A failed baseline followed by a passing head does not create that blocker. The contract does not infer a suggested repair from a passing check or a check duration that was never measured.
+
+The [source-set profile](source-set-checks.md) adds a strict `1.1` check variant with `modulePath: null` and `inputs`, an exact path/byte/SHA-256 manifest. Executed checks require a complete manifest; incomplete acquisition is unavailable with null inputs. Complete merge-base/head manifests for the same test must select identical path sets. Legacy single-module checks retain their exact shape. Claim protocol 3 fences incompatible peers before source access.
 
 Provenance records known engine/profile/prompt/procedure/tool versions and the selected backend. Requested model and actual observed model remain separate; unknown actual model, usage, prompt or procedure values are null. Partial token counts do not imply complete account consumption or a dollar cost. Static mode cannot claim model or token usage.
 

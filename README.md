@@ -99,6 +99,8 @@ pnpm review:local --repo "/path/to/your/repo" --base FULL_BASE_SHA --head FULL_H
 
 To exercise an application module, add `--module src/total.mjs` if the test imports that file. Perry copies the committed test and selected module into a fresh container for each revision, preserving their relative paths. The profile supports Node built-ins and this single dependency. The report records missing files or runtime support. A failure describes the selected test in this isolated profile.
 
+For a small committed module graph, use repeated `--source` options instead of `--module`, such as `--source src/barrel.mjs --source src/total.mjs`. The [source-set guide](docs/source-set-checks.md) covers closed imports, exact input manifests, owner selection and the remaining execution limits.
+
 For PR mentions, configure `PERRY_TEST_PATH` and optionally `PERRY_TEST_MODULE` on the control host. See the [operator guide](docs/github-control.md).
 
 ### CLI login mode

@@ -53,6 +53,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          version: 12.18.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:review
       - name: Prepare rootless runtime
         run: |
           if ! command -v podman >/dev/null; then
@@ -62,3 +67,5 @@ jobs:
           podman pull "$IMAGE"
       - name: Exercise isolated checks
         run: node tools/compatibility/sandbox-live.ts "$IMAGE"
+      - name: Exercise committed source sets
+        run: node tools/compatibility/source-set-live.ts "$IMAGE"
