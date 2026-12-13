@@ -101,12 +101,12 @@ async function main() {
   const model = approvedModel(process.env);
   const execution = process.env.PERRY_EXECUTION_MODE ?? "local";
   if (!["local","remote"].includes(execution)) throw new Error("Configure PERRY_EXECUTION_MODE as local or remote.");
-  if (execution === "remote" && (model || process.env.PERRY_TEST_PATH || process.env.PERRY_TEST_MODULE)) {
+  if (execution === "remote" && (model || process.env.PERRY_TEST_PATH || process.env.PERRY_TEST_MODULE || process.env.PERRY_TEST_SOURCES)) {
     throw new Error("Configure PERRY_EXECUTION_MODE remote with model and check settings on the paired runner.");
   }
   const cache = execution === "local" ? resolve(required("PERRY_CACHE_DIR")) : "";
   const signingSecret = required("PERRY_WEBHOOK_SECRET");
-  const check = approvedCheck(process.env.PERRY_TEST_PATH, process.env.PERRY_TEST_MODULE);
+  const check = approvedCheck(process.env.PERRY_TEST_PATH, process.env.PERRY_TEST_MODULE, process.env.PERRY_TEST_SOURCES?.split(","));
   const port = Number(process.env.PERRY_PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PERRY_PORT.");
   const pool = new Pool({ connectionString: required("DATABASE_URL"), max: 6, connectionTimeoutMillis: 4000, statement_timeout: 5000 });

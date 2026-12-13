@@ -104,6 +104,36 @@ test("existing Anthropic string and approved runtime check keep their behavior",
   });
 });
 
+test("owner-selected source paths are copied into separate fixed arguments without unused credentials", async () => {
+  const sources = ["src/barrel.mjs", "src/total.mjs"];
+  const check = approvedCheck("tests/total.test.mjs", undefined, sources);
+  sources[0] = "changed-after-approval.mjs";
+  const child = capture({summary: "summary", findings: "findings"});
+  await runLocal("fixture-repo", request, refs, new AbortController().signal, undefined, check, child.runtime);
+  const call = child.get();
+  assert.ok(call.args.includes("--source=src/barrel.mjs") && call.args.includes("--source=src/total.mjs"));
+  assert.ok(!call.args.some(arg => arg.startsWith("--module=") || arg.includes("changed-after")));
+  assert.deepEqual(call.options.env, {PATH: env.PATH, SystemRoot: env.SystemRoot, HOME: env.HOME, USER: env.USER,
+    XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: env.DBUS_SESSION_BUS_ADDRESS});
+  for (const paths of [["../escape.mjs"], ["node_modules/source.mjs"], [], ["src/a.mjs", "src/a.mjs"],
+    ["src.mjs", "src.mjs/child.mjs"], ["tests/total.test.mjs"]]) {
+    assert.throws(() => approvedCheck("tests/total.test.mjs", undefined, paths), /distinct source paths/);
+  }
+  assert.throws(() => approvedCheck("tests/total.test.mjs", "src/total.mjs", ["src/barrel.mjs"]), /without PERRY_TEST_MODULE/);
+});
+
+test("questions and unverified fork heads cannot activate the configured source-set check", async () => {
+  const check = approvedCheck("tests/total.test.mjs", undefined, ["src/total.mjs"]);
+  for (const kind of ["review", "question"] as const) {
+    const child = capture(kind === "review" ? {summary: "summary", findings: "findings"} : {answer: "answer"});
+    const result = await runLocal("fixture-repo", {...request, kind}, {...refs, sameRepository: false},
+      new AbortController().signal, undefined, check, child.runtime);
+    assert.ok(!child.get().args.some(arg => arg.startsWith("--test=") || arg.startsWith("--source=")));
+    assert.deepEqual(child.get().options.env, {PATH: env.PATH, SystemRoot: env.SystemRoot});
+    if (kind === "review") assert.ok("assessment" in result && result.assessment?.unresolvedMaterialRisk);
+  }
+});
+
 test("question and static routes exclude unused provider access and execution settings", async () => {
   const child = capture({answer: "answer"});
   const question = {...request, kind: "question" as const, text: "where is total?"};

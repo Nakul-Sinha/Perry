@@ -110,7 +110,7 @@ export async function readRepositoryPolicy(snapshot: Snapshot, limits: PolicyHos
     policy.execution.networkPolicy = execution.network_policy === "private-fixture-only" ? "private-fixture-only" : "none";
     const limitations: string[] = [];
     if (policy.review.profile && policy.review.profile !== "typescript-web") limitations.push("The approved policy requests an unavailable review profile.");
-    if (policy.execution.profile && !["perry-node-web-v1", "node-single-module-v1"].includes(policy.execution.profile)) limitations.push("The approved policy requests an unavailable execution profile.");
+    if (policy.execution.profile && !["perry-node-web-v1", "node-single-module-v1", "node-source-set-v1"].includes(policy.execution.profile)) limitations.push("The approved policy requests an unavailable execution profile.");
     if (policy.execution.checks.some(check => !["typecheck", "unit"].includes(check))) limitations.push("The approved policy requests an unavailable check selector.");
     if (policy.execution.experiments.some(experiment => !["api", "browser"].includes(experiment))) limitations.push("The approved policy requests an unavailable experiment selector.");
     return result("approved", policy, limitations);
@@ -127,7 +127,8 @@ export function isPlanningPath(path: string, policy: RepositoryPolicy): boolean 
 
 // Requests never become commands or grant capabilities. Only the existing
 // host-selected, networkless Node check can satisfy the unit selector.
-export function policyNotices(result: RepositoryPolicyResult, hasHostTest = false): {notes: string[]; materialGap: boolean} {
+export function policyNotices(result: RepositoryPolicyResult, hasHostTest = false,
+  hostProfile: "node-single-module-v1" | "node-source-set-v1" = "node-single-module-v1"): {notes: string[]; materialGap: boolean} {
   const notes = [...result.limitations];
   let materialGap = result.state === "invalid" || result.limitations.length > 0;
   const gap = (note: string) => {notes.push(note); materialGap = true;};
@@ -136,7 +137,7 @@ export function policyNotices(result: RepositoryPolicyResult, hasHostTest = fals
   const policy = result.policy;
   if (policy && result.state === "approved") {
     if (policy.review.profile) gap("The requested review profile is not implemented; the bounded default review is used.");
-    if (policy.execution.profile && (policy.execution.profile !== "node-single-module-v1" || !hasHostTest)) {
+    if (policy.execution.profile && (policy.execution.profile !== hostProfile || !hasHostTest)) {
       gap("The requested execution profile is unavailable. Repository configuration cannot select host commands.");
     }
     if (policy.execution.checks.some(check => check !== "unit" || !hasHostTest)) gap("Some requested checks are unavailable in the host-selected Node check.");

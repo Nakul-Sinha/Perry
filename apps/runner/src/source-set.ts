@@ -64,7 +64,7 @@ function closedSyntax(check: SourceSetCheck): boolean {
   let nodes = 100_000;
   for (const file of check.files) {
     const root = parse(file.source, {ecmaVersion: 2024, sourceType: "module"});
-    const pending: {node: Ast; depth: number}[] = [{node: root as Ast, depth: 0}];
+    const pending: {node: Ast; depth: number}[] = [{node: root as unknown as Ast, depth: 0}];
     while (pending.length) {
       const {node, depth} = pending.pop()!;
       if (--nodes < 0 || depth > 128) return false;

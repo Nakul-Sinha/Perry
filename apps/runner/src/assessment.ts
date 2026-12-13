@@ -1,4 +1,4 @@
-import { AssessmentError, parseAssessment, type CheckEvidence, type CodeAssessment, type Finding as AssessedFinding,
+import { ASSESSMENT_VERSION, AssessmentError, parseAssessment, type CheckEvidence, type CodeAssessment, type Finding as AssessedFinding,
   type Provenance, type SourceRecord } from "@perry/review";
 import type { Finding, ReportInput, Snapshot } from "./contracts.ts";
 
@@ -23,7 +23,7 @@ export async function createAssessment(snapshot: Snapshot | null, input: ReportI
   const limitations = [...input.inspection.limitations];
   if (!snapshot) {
     if (input.inspection.findings.length) limitations.push("Proposed findings could not be validated because no pinned source snapshot was acquired.");
-    return parseAssessment({schemaVersion: "1.0", status: input.assessment === "canceled" ? "canceled" : "failed",
+    return parseAssessment({schemaVersion: ASSESSMENT_VERSION, status: input.assessment === "canceled" ? "canceled" : "failed",
       reason: limitations[0] ?? "Source acquisition did not finish.", snapshot: null, changes: [], findings: [], coverage: [], sources: [], checks: [],
       limitations, unresolvedMaterialRisk: true, provenance});
   }
@@ -109,7 +109,7 @@ export async function createAssessment(snapshot: Snapshot | null, input: ReportI
     completed: "The declared source assessment completed.", partial: "The declared source assessment has incomplete application coverage or unresolved evidence.",
     failed: "Source inspection did not finish.", canceled: "The source assessment was canceled.", stale: "The source assessment is stale.", unassessed: "No changed path could be assessed.",
   };
-  return parseAssessment({schemaVersion: "1.0", status, reason: reasons[status],
+  return parseAssessment({schemaVersion: ASSESSMENT_VERSION, status, reason: reasons[status],
     snapshot: {base: snapshot.base, head: snapshot.head, merge_base: snapshot.merge_base, changes: snapshot.changes.map(change => ({...change}))},
     changes: [...input.inspection.changes], findings, coverage, sources: sourceRecords, checks: details.checks ?? [], limitations,
     unresolvedMaterialRisk, provenance}, {base: snapshot.base, head: snapshot.head, merge_base: snapshot.merge_base, changedPaths: [...changed]});

@@ -34,12 +34,24 @@ export function approvedModel(env: NodeJS.ProcessEnv): ApprovedModel | undefined
   return {provider, model};
 }
 
-export interface ApprovedCheck {testPath: string; modulePath?: string}
+export interface ApprovedCheck {testPath: string; modulePath?: string; sourcePaths?: string[]}
 
-export function approvedCheck(testPath?: string, modulePath?: string): ApprovedCheck | undefined {
-  if (testPath === undefined && modulePath === undefined) return;
+export function approvedCheck(testPath?: string, modulePath?: string, sourcePaths?: readonly string[]): ApprovedCheck | undefined {
+  if (testPath === undefined && modulePath === undefined && sourcePaths === undefined) return;
   const valid = (path: string) => path.length <= 200 && !/[^a-zA-Z0-9_./-]/.test(path)
     && path.split("/").every(part => /^[a-zA-Z0-9_]/.test(part));
+  if (sourcePaths !== undefined) {
+    const paths = [testPath, ...sourcePaths];
+    const reserved = new Set(["node_modules", "generated", "vendor", "dist", "build", "coverage", "cache", "__pycache__"]);
+    if (modulePath !== undefined || !testPath?.endsWith(".test.mjs") || !Array.isArray(sourcePaths)
+      || !sourcePaths.length || sourcePaths.length > 7 || paths.some(path => typeof path !== "string" || !valid(path)
+        || !path.endsWith(".mjs") || /\.(?:min|generated|bundle)\.mjs$/i.test(path)
+        || path.split("/").some(part => reserved.has(part.toLowerCase())))
+      || new Set(paths).size !== paths.length || paths.some(path => paths.some(other => path !== other && path!.startsWith(other + "/")))) {
+      throw new Error("Configure one test and at most seven distinct source paths without PERRY_TEST_MODULE for the source-set check.");
+    }
+    return {testPath, sourcePaths: [...sourcePaths]};
+  }
   if (!testPath?.endsWith(".test.mjs") || !valid(testPath) || (modulePath !== undefined
     && (!valid(modulePath) || !modulePath.endsWith(".mjs") || modulePath === testPath
       || modulePath.startsWith(testPath + "/") || testPath.startsWith(modulePath + "/")))) {
@@ -59,6 +71,7 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
   if (selected) {
     args.push("--test=" + selected.testPath);
     if (selected.modulePath) args.push("--module=" + selected.modulePath);
+    for (const path of selected.sourcePaths ?? []) args.push("--source=" + path);
     // Rootless Podman locates the user's local engine through these directories.
     // The container gets its own empty environment and no host mounts.
     for (const name of ["HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {

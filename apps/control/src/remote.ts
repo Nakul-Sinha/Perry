@@ -6,6 +6,7 @@ import type { RemoteStore } from "./remote-store.ts";
 import type { Bodies, Refs } from "./worker.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { REMOTE_BYTES } from "./review-result.ts";
+import { RUNNER_PROTOCOL_VERSION } from "@perry/review";
 
 export async function awaitRemote(store: RemoteStore, request: MentionRequest, refs: Refs, signal: AbortSignal): Promise<Bodies> {
   const timeout = AbortSignal.timeout(20 * 60_000);
@@ -53,7 +54,7 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
     catch {return reply(400);}
     if (!input || typeof input !== "object" || Array.isArray(input)) return reply(400);
     if (req.url === "/runners/jobs/claim") {
-      if (input.protocolVersion !== 2) return reply(426, {error: "Update the paired runner to structured assessment protocol 2 before claiming work."});
+      if (input.protocolVersion !== RUNNER_PROTOCOL_VERSION) return reply(426, {error: "Update the paired runner to assessment and runtime evidence protocol 3 before claiming work."});
       if (Object.keys(input).length !== 1) return reply(400);
       const job = await store.claim(scope,runnerId);
       if (!job) return reply(204);
@@ -67,7 +68,7 @@ export function remoteHandler(pairs: PairingStore, store: RemoteStore,
       }
       const sourceToken = await github.sourceToken(job.request,signal);
       if (!await store.heartbeat(scope,runnerId,job.jobId,job.leaseToken)) return reply(409);
-      return reply(200,{...job,refs:current,sourceToken,protocolVersion:2});
+      return reply(200,{...job,refs:current,sourceToken,protocolVersion:RUNNER_PROTOCOL_VERSION});
     }
     const route = /^\/runners\/jobs\/([a-f0-9-]{36})\/(heartbeat|result)$/.exec(req.url ?? "");
     if (!route || typeof input.leaseToken !== "string") return reply(400);

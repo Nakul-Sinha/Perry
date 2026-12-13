@@ -8,6 +8,8 @@ import { summarizeSourceChanges } from "./source-summary.ts";
 import { createAssessment } from "./assessment.ts";
 import { openSnapshot } from "./snapshot.ts";
 import { collectTestEvidence } from "./test-evidence.ts";
+import { collectSourceSetEvidence } from "./source-set-evidence.ts";
+import { validateSourceSet } from "./source-set.ts";
 import { collectContext } from "./model-context.ts";
 import { investigate, selectModel } from "./model-review.ts";
 import { answerQuestion } from "./answer.ts";
@@ -24,6 +26,7 @@ const usage = [
   "       pnpm runner:serve --identity <file> --cache <private-directory>",
   "Add --test <path.test.mjs> to run a self-contained test in rootless Podman.",
   "Add --module <path.mjs> with --test to include one committed dependency.",
+  "Use repeated --source <path.mjs> with --test for a bounded committed source set; do not combine it with --module.",
   "Choose one model route: --anthropic-model <id>, --openai-model <id>, --opencode-chat-model <id> or --claude-cli-model <id>.",
 ].join("\n");
 
@@ -61,7 +64,7 @@ async function run(args: string[]) {
       args: args.slice(1), allowPositionals: false,
       options: {
         repo: { type: "string" }, base: { type: "string" }, head: { type: "string" },
-        test: { type: "string" }, module: {type: "string"}, "anthropic-model": { type: "string" },
+        test: { type: "string" }, module: {type: "string"}, source: {type: "string", multiple: true}, "anthropic-model": { type: "string" },
         "openai-model": {type: "string"}, "opencode-chat-model": {type: "string"},
         "claude-cli-model": {type: "string"},
         json: { type: "boolean" }, question: { type: "string" },
@@ -70,6 +73,8 @@ async function run(args: string[]) {
     if (!options.repo || !options.base || !options.head) throw new Error();
     if (args[0] === "ask" && !options.question) throw new Error();
     if ((options.module && !options.test) || (args[0] === "ask" && options.test)) throw new Error();
+    if (options.source && (!options.test || options.module || !validateSourceSet({testPath: options.test,
+      files: [options.test, ...options.source].map(path => ({path, source: ""}))}).ok)) throw new Error();
     selection = selectModel(options, stopped.signal);
   } catch {
     console.error(usage);
@@ -91,7 +96,7 @@ async function run(args: string[]) {
     }
     snapshot = acquired;
     const policy = await readRepositoryPolicy(snapshot, {maxReconcileIntervalSeconds: 86400});
-    const policyStatus = policyNotices(policy, !!options.test);
+    const policyStatus = policyNotices(policy, !!options.test, options.source ? "node-source-set-v1" : "node-single-module-v1");
     let policyGap = policyStatus.materialGap;
     clearDeadline = startPolicyDeadline(policy, stopped, startedAt);
     stopped.signal.throwIfAborted();
@@ -130,7 +135,9 @@ async function run(args: string[]) {
     let assessment: ReportInput["assessment"] = "unassessed";
     if (!coverage.length) assessment = "completed";
     else if (checked || findings.length) assessment = "partial";
-    const runtime = options.test && policy.state !== "invalid" ? await collectTestEvidence(snapshot, options.test, undefined, options.module, stopped.signal) : undefined;
+    const runtime = options.test && policy.state !== "invalid" ? options.source
+      ? await collectSourceSetEvidence(snapshot, options.test, options.source, undefined, stopped.signal)
+      : await collectTestEvidence(snapshot, options.test, undefined, options.module, stopped.signal) : undefined;
     stopped.signal.throwIfAborted();
     const checksRun = runtime?.notes;
     checks = runtime?.checks ?? [];
