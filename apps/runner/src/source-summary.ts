@@ -69,6 +69,11 @@ function signatures(source: string): {bindings: Map<string, Signature | null>; p
     if (++visited > 40_000) return {bindings: new Map(), partial: true};
     if (Array.isArray(value)) {for (const child of value) pending.push(child); continue;}
     const node = value as Record<string, unknown>;
+    const callee = node.callee;
+    if (node.type === "CallExpression" && callee && typeof callee === "object"
+      && (callee as Record<string, unknown>).type === "Identifier" && (callee as Record<string, unknown>).name === "eval") {
+      ambiguous = true; partial = true;
+    }
     const target = node.type === "AssignmentExpression" || node.type === "ForInStatement" || node.type === "ForOfStatement"
       ? node.left : node.type === "UpdateExpression" ? node.argument : undefined;
     if (target && typeof target === "object") {
