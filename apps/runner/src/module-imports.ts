@@ -67,8 +67,10 @@ function parseModule(path: string, source: string): Module {
   // An unsupported spelling of a previous import could be equivalent to a
   // current literal specifier after URL resolution. Keep its origin unknown.
   const hasUnsupportedImports = ast.body.some(node => node.type === "ExportNamedDeclaration" && !!node.source || node.type === "ImportDeclaration"
-    && node.specifiers.some(spec => spec.type !== "ImportNamespaceSpecifier")
-    && (!localTarget(path, node.source.value) || node.attributes?.length));
+    && (node.specifiers.some(spec => spec.type !== "ImportNamespaceSpecifier")
+      && (!localTarget(path, node.source.value) || node.attributes?.length)
+      || node.specifiers.some(spec => spec.type === "ImportSpecifier"
+        && (spec.imported.type !== "Identifier" || !named.test(spec.imported.name)))));
   for (const local of forwarded) {
     if (importedLocals.has(local)) simple = false;
   }
@@ -215,6 +217,7 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
           if (!priorExports?.has(binding.name)) continue;
           const priorConsumer = await load("merge_base", path);
           if (typeof priorConsumer === "string") {limits.add(unavailable); continue;}
+          if (priorConsumer.hasUnsupportedImports) {limits.add(unavailable); continue;}
           const existed = priorConsumer.imports.some(prior => prior.check && prior.target === binding.target
             && prior.name === binding.name && prior.line === binding.line);
           if (existed && priorConsumer.imports.filter(prior => prior.target === binding.target).every(prior => priorExports.has(prior.name))) {
