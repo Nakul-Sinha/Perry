@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {setTimeout as pause} from "node:timers/promises";
 import {fileURLToPath} from "node:url";
-import {parseAssessment} from "@perry/review";
+import {parseAssessment} from "../../packages/review/dist/index.js";
 import {runSourceSetCheck} from "../../apps/runner/src/sandbox.ts";
 import {nodeImage} from "../../apps/runner/src/test-evidence.ts";
 
