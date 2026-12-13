@@ -4,6 +4,7 @@ import type { ReportInput, Snapshot } from "./contracts.ts";
 import { inspect } from "./inspect.ts";
 import { inspectModules } from "./module-syntax.ts";
 import { inspectImports } from "./module-imports.ts";
+import { summarizeSourceChanges } from "./source-summary.ts";
 import { createAssessment } from "./assessment.ts";
 import { openSnapshot } from "./snapshot.ts";
 import { collectTestEvidence } from "./test-evidence.ts";
@@ -113,11 +114,13 @@ async function run(args: string[]) {
     stopped.signal.throwIfAborted();
     const imports = await inspectImports(snapshot);
     stopped.signal.throwIfAborted();
+    const technical = await summarizeSourceChanges(snapshot, stopped.signal);
+    stopped.signal.throwIfAborted();
     const coverage = [...manifest.coverage, ...modules.coverage];
     const checked = coverage.some(entry => entry.disposition === "checked");
     const findings = [...manifest.findings, ...modules.findings, ...imports.findings];
     const limitations = ["Local preview. Full application behavior, repository plans and live GitHub checks were not reviewed."];
-    limitations.push(...manifest.limitations, ...modules.limitations, ...imports.limitations);
+    limitations.push(...manifest.limitations, ...modules.limitations, ...imports.limitations, ...technical.limitations);
     limitations.push(...policyStatus.notes);
     if (policy.policy?.review.planningPaths && !selection) {
       policyGap = true;
@@ -165,7 +168,7 @@ async function run(args: string[]) {
     input = {
       snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: policyGap || (!!runtime && !checks.length)},
       assessment: policyGap && assessment === "completed" ? "partial" : assessment,
-      inspection: { coverage, findings, changes: [...manifest.changes, ...modules.changes], limitations },
+      inspection: { coverage, findings, changes: [...manifest.changes, ...modules.changes, ...technical.changes], limitations },
     };
     if (checksRun) input.checksRun = checksRun;
   } catch (error) {
