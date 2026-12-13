@@ -76,7 +76,7 @@ The pilot does not implement inline review threads, complete branch-policy readi
 
 ### Handoff from related-source retrieval
 
-Model review context now follows exact identifier matches and local import relationships through three hops, including unchanged callers, TypeScript source behind JavaScript import names, barrels and related tests. It uses approved base plans and both changed revisions. The search scans at most 64 source candidates within a 512 KiB index budget; output remains bounded to six changed paths, four plans, 24 files and 48 KiB. Filters and missing context remain explicit. Compiler aliases, dynamic calls and Git history are still open context work.
+Model review context now follows exact identifier matches and local import relationships through three hops, including unchanged callers, TypeScript source behind JavaScript import names, barrels and related tests. It uses approved base plans and both changed revisions. The search scans at most 64 source candidates within a 512 KiB index budget; output remains bounded to six changed paths, four plans, 24 files and 48 KiB. Filters and missing context remain explicit. [Compiler context](typescript-context.md) and [pre-change history](pre-change-history.md) now have separate bounded implementations; dynamic calls and broader retrieval remain open work.
 
 Focused fixtures cover an unchanged TypeScript caller behind a barrel, an empty-order regression and matching clean refactor, deleted providers, sensitive exclusions, all budgets, and a PR that tries to change its own approved plan. Model transport remains simulated; this does not close the live quality gates.
 
@@ -113,6 +113,12 @@ Independent real PostgreSQL fixtures passed for transaction rollback, cross-scop
 
 ### Handoff from added-source verification
 
-Model review now admits genuinely added code only with an in-memory host proof of its pinned merge-base absence. Investigation and fresh verification must identify the new source cause and independently establish the introduction, trigger, impact and counterevidence. Unavailable or omitted baseline context cannot stand in for absence. Exact copies retain their original path and copied marker; modified copies, moved behavior and deleted-source findings remain explicit limits.
+Model review now admits genuinely added code only with an in-memory host proof of its pinned merge-base absence. Investigation and fresh verification must identify the new source cause and independently establish the introduction, trigger, impact and counterevidence. Unavailable or omitted baseline context cannot stand in for absence. Exact copies retain their original path and copied marker; arbitrary moved behavior, modified copies and deleted-source findings remain explicit limits.
 
 Real Git and public CLI fixtures cover an added empty-cart failure, a matching clean implementation, PR-edited planning policy, dirty working-tree repairs and retained-source exact copies with simulated model transport. All existing modified-file witness checks remain strict. A pinned unassessed change can show its factual source summary while keeping provisional 0/HOLD and no current bug assessment.
+
+### Handoff from renamed-source verification
+
+[Changed Git renames](renamed-source-review.md) now have a separate host proof binding the exact new head source to its old merge-base path. Both model passes must use that mapping, and the rendered prior citation preserves the old path. Unchanged lines, copied source, forged or replayed mappings and unavailable context do not establish an introduced defect. Same-path, added-file and historical evidence retain their existing boundaries.
+
+The final focused audit passed 44 cases at `40cb461`, including actual Git rename detection, independent regression acceptance, unchanged-body rejection, updated callers and pinning against dirty files, branch movement and replacements. Provider responses were simulated. Integrated verification and CI status are tracked in the [current handoff](v1-execution-plan.md#current-handoff); wider deleted-provider exposure, investigation quality and repository execution remain open.

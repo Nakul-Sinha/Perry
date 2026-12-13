@@ -135,6 +135,8 @@ Review context follows local imports, named symbols, unchanged callers and relat
 
 New-file findings require a verified missing merge-base entry and an independent explanation of the introduced defect, trigger, impact and counterevidence. Exact copies and detected renames do not qualify as new-file absence evidence. Deleted-file model findings remain outside the current head-citation contract.
 
+For a [changed Git-detected rename](docs/renamed-source-review.md), the host can bind the new head file to its old merge-base path. Both model passes must use that verified mapping and actual source citations. An unchanged move, an exact copy or a model-declared mapping cannot establish an introduced defect. Arbitrary function moves and unavailable source remain explicit limits.
+
 The OpenAI route sends stateless requests with response storage disabled. The OpenCode route supports eligible models served by its Chat Completions endpoint. Its free-tier chat models require the OpenCode client. Provider integration tests use simulated responses. Live validation is tracked in [#5](https://github.com/Nakul-Sinha/Perry/issues/5) and [#7](https://github.com/Nakul-Sinha/Perry/issues/7). [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create), [OpenCode inference API](https://opencode.ai/docs/console/api/inference/).
 
 Until the connection flow ships, you can give your coding agent this prompt:
