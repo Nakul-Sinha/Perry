@@ -4,7 +4,7 @@ Start with the [product specification](project%20idea.md), the [implementation p
 
 The [V1 execution plan](v1-execution-plan.md) tracks the remaining backlog, current checkpoint, dependency order and deferred human acceptance. Use it to resume implementation after the initial build milestones.
 
-Renamed-source evidence merged in [#30](https://github.com/Nakul-Sinha/Perry/pull/30). The next narrow investigation check is [deleted module exposure](deleted-provider-review.md) through surviving head importers. Keep deleted-source coverage conservative and retain the independent old-path, addition and history evidence boundaries.
+Renamed-source evidence merged in [#30](https://github.com/Nakul-Sinha/Perry/pull/30), and [deleted module exposure](deleted-provider-review.md) in [#31](https://github.com/Nakul-Sinha/Perry/pull/31). [Grounded source summaries](source-summaries.md) add declaration facts without changing coverage or readiness. Continue broader investigation and the owner-selected multi-file execution profile while retaining the independent old-path, addition and history evidence boundaries.
 
 ## Working on a change
 
