@@ -66,7 +66,8 @@ try {
       ]);
     }
     assert.deepEqual(assessment.findings, []);
-    assert.equal(report.recommendation, expected === "failed" ? "DO NOT MERGE" : "HOLD");
+    assert.equal(report.recommendation, "HOLD");
+    assert.equal(assessment.unresolvedMaterialRisk, expected === "failed");
     assert.equal(assessment.status, "partial");
     console.log("Live source-set CLI: merge base passed, head " + expected + ", exact manifests retained.");
   }
