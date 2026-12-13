@@ -11,7 +11,7 @@ These are declaration facts. They do not establish changed return types, applica
 
 ## Scope and limits
 
-The source must be a unique modified same-path `.mjs` entry at the pinned revisions. Added, removed, copied, renamed and type-changed files do not supply this baseline. The profile matches ASCII binding names up to 96 characters and simple identifier parameters. Default exports, generators, nested functions, class methods, uncertain bindings and unsupported syntax remain explicit gaps.
+The source must be a unique modified same-path `.mjs` entry at the pinned revisions. Added, removed, copied, renamed and type-changed files do not supply this baseline. The profile matches ASCII binding names up to 96 characters and simple identifier parameters. Default exports, generators, nested functions, class methods, uncertain bindings and unsupported syntax remain explicit gaps. Direct `eval`, including an escaped spelling, keeps bindings uncertain without evaluating its input.
 
 Generated and sensitive paths or source are withheld before publishing facts. Decoded identifiers are checked again at final output. A bounded syntax scan withholds uncertain bindings written through assignments, updates or loops, including nested expressions. It makes no execution-order or scope inference. Rejected text never appears in diagnostics.
 
@@ -25,7 +25,7 @@ After the [local setup](../README.md#local-setup), run:
 
 ```sh
 pnpm build:review
-node --test --test-concurrency=1 apps/runner/test/source-summary.test.ts apps/runner/test/source-summary-cli.test.ts apps/runner/test/source-summary-audit.test.ts
+node --test --test-concurrency=1 apps/runner/test/source-summary.test.ts apps/runner/test/source-summary-cli.test.ts apps/runner/test/source-summary-audit.test.ts apps/runner/test/source-summary-reaudit.test.ts
 ```
 
-The 25 focused tests include actual temporary Git and public CLI cases for a signature change, a body-only control, unsupported defaults and sensitive source. The audit controls execute fixed synthetic Node modules to check ambiguous writes and exercise an escaped identifier that decodes to a filtered value. Later fixes, dirty source and Git replacement objects cannot change the pinned summary. These fixtures measure the bounded syntax behavior, not model review quality.
+The 28 focused controls include actual temporary Git and public CLI cases for a signature change, a body-only control, unsupported defaults and sensitive source. The audit controls execute fixed synthetic Node modules to check ambiguous writes and direct eval, exercise an escaped identifier that decodes to a filtered value, and verify fail-closed traversal limits. Later fixes, dirty source and Git replacement objects cannot change the pinned summary. These fixtures measure the bounded syntax behavior, not model review quality.
