@@ -12,7 +12,7 @@ function repository(t: TestContext) {
   const dir = mkdtempSync(join(parent, "perry-history-"));
   t.after(() => {
     assert.equal(dirname(dir), parent);
-    rmSync(dir, {recursive: true, force: true});
+    rmSync(dir, {recursive: true, force: true, maxRetries: 3});
   });
   const run = (args: string[], extra: NodeJS.ProcessEnv = {}) => execFileSync("git", ["-C", dir, ...args], {
     env: {PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
