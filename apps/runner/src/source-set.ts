@@ -49,6 +49,16 @@ function staticTarget(path: string, specifier: unknown, files: Set<string>): boo
 }
 
 type Ast = Node & Record<string, unknown>;
+function staticName(node: Ast | undefined, identifier = true): unknown {
+  if (node?.type === "Identifier") return identifier ? node.name : undefined;
+  if (node?.type === "Literal") return node.value;
+  if (node?.type === "TemplateLiteral" && (node.expressions as unknown[])?.length === 0) {
+    const quasis = node.quasis as {value: {cooked: unknown}}[];
+    if (quasis.length === 1) return quasis[0]!.value.cooked;
+  }
+}
+const loaderProperty = (name: unknown) => typeof name === "string" && (loaders.has(name)
+  || ["constructor", "_load", "_compile", "register"].includes(name));
 function closedSyntax(check: SourceSetCheck): boolean {
   const paths = new Set(check.files.map(file => file.path));
   let nodes = 100_000;
@@ -59,18 +69,26 @@ function closedSyntax(check: SourceSetCheck): boolean {
       const {node, depth} = pending.pop()!;
       if (--nodes < 0 || depth > 128) return false;
       if (node.type === "ImportExpression" || node.type === "Identifier" && typeof node.name === "string" && loaders.has(node.name)) return false;
+      if (node.type === "ImportSpecifier" || node.type === "ExportSpecifier") {
+        const name = staticName((node.type === "ImportSpecifier" ? node.imported : node.local) as Ast);
+        if (typeof name === "string" && loaders.has(name)) return false;
+      }
       if (node.type === "MemberExpression") {
-        const property = node.property as Ast;
-        const name = !node.computed && property.type === "Identifier" ? property.name : property.type === "Literal" ? property.value : undefined;
-        if (typeof name === "string" && (loaders.has(name) || ["constructor", "_load", "_compile", "register"].includes(name))) return false;
+        if (loaderProperty(staticName(node.property as Ast, !node.computed))) return false;
+      }
+      if (node.type === "ObjectPattern") {
+        for (const property of node.properties as Ast[]) if (property.type === "Property"
+          && loaderProperty(staticName(property.key as Ast, !property.computed))) return false;
       }
       if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || node.type === "ExportNamedDeclaration") {
         const source = node.source as Ast | null;
         if (source && (!staticTarget(file.path, source.value, paths) || (node.attributes as unknown[] | undefined)?.length)) return false;
         if (source?.value === "node:module") {
           const specifiers = node.specifiers as Ast[] | undefined;
-          if (node.type !== "ImportDeclaration" || specifiers?.some(specifier => specifier.type !== "ImportSpecifier"
-            || (specifier.imported as Ast).name === "register")) return false;
+          if (node.type !== "ImportDeclaration" || specifiers?.some(specifier => {
+            const name = staticName(specifier.imported as Ast);
+            return specifier.type !== "ImportSpecifier" || name === "register" || name === "default";
+          })) return false;
         }
       }
       for (const value of Object.values(node)) {
