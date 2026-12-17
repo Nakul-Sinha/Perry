@@ -50,21 +50,29 @@ export class OwnerGitHub {
 
   async exchangeCode(code: string, verifier: string): Promise<{accessToken: string; expiresIn: number}> {
     if (!boundedString(code, 2048) || !verifierPattern.test(verifier)) return invalid();
+    let expired = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const operation = new AbortController();
     try {
-      const secret = await this.#clientSecret();
-      if (!boundedString(secret, 4096)) return invalid();
-      const body = new URLSearchParams({client_id: this.#clientId, client_secret: secret, code,
-        redirect_uri: this.#callbackUrl, code_verifier: verifier});
-      const result = await this.#request("https://github.com/login/oauth/access_token", {
-        method: "POST", headers: {accept: "application/json", "content-type": "application/x-www-form-urlencoded"}, body
-      });
-      if (result.error !== undefined || !boundedString(result.access_token, 4096) || result.token_type !== "bearer"
-        || !Number.isSafeInteger(result.expires_in) || (result.expires_in as number) < 1 || (result.expires_in as number) > 28800) return invalid();
-      return {accessToken: result.access_token, expiresIn: result.expires_in as number};
+      return await Promise.race([(async () => {
+        const secret = await this.#clientSecret();
+        if (expired) throw new OwnerGitHubError("unavailable");
+        if (!boundedString(secret, 4096)) return invalid();
+        const body = new URLSearchParams({client_id: this.#clientId, client_secret: secret, code,
+          redirect_uri: this.#callbackUrl, code_verifier: verifier});
+        const result = await this.#request("https://github.com/login/oauth/access_token", {
+          method: "POST", headers: {accept: "application/json", "content-type": "application/x-www-form-urlencoded"}, body
+        }, operation.signal);
+        if (result.error !== undefined || !boundedString(result.access_token, 4096) || result.token_type !== "bearer"
+          || !Number.isSafeInteger(result.expires_in) || (result.expires_in as number) < 1 || (result.expires_in as number) > 28800) return invalid();
+        return {accessToken: result.access_token, expiresIn: result.expires_in as number};
+      })(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {expired = true; operation.abort(); reject(new OwnerGitHubError("unavailable"));}, timeoutMs);
+      })]);
     } catch (error) {
       if (error instanceof OwnerGitHubError) throw error;
       throw new OwnerGitHubError("unavailable");
-    }
+    } finally {if (timer) clearTimeout(timer); operation.abort();}
   }
 
   async authenticatedUser(accessToken: string): Promise<{id: string; login: string}> {
@@ -77,8 +85,11 @@ export class OwnerGitHub {
     return {id: String(result.id), login: result.login};
   }
 
-  async #request(url: string, init: RequestInit): Promise<Record<string, unknown>> {
+  async #request(url: string, init: RequestInit, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, {once: true});
+    if (signal?.aborted) controller.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const request = async () => {
@@ -110,6 +121,6 @@ export class OwnerGitHub {
     } catch (error) {
       if (error instanceof OwnerGitHubError) throw error;
       throw new OwnerGitHubError("unavailable");
-    } finally {if (timer) clearTimeout(timer); controller.abort();}
+    } finally {if (timer) clearTimeout(timer); signal?.removeEventListener("abort", abort); controller.abort();}
   }
 }
