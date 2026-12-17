@@ -38,6 +38,7 @@ export async function checkOwnerAccess(input: OwnerAccessRequest): Promise<Owner
         const url = "https://api.github.com" + path;
         const response = await fetcher(url, {method: "GET", redirect: "error", signal: controller.signal,
           headers: {accept: "application/vnd.github+json", authorization: `Bearer ${credential}`, "x-github-api-version": "2026-03-10"}});
+        if (response.headers.has("x-github-sso")) throw new Unavailable();
         if (response.redirected || response.url && response.url !== url || response.status >= 300 && response.status < 400) throw new Unavailable();
         if (response.status === 401 && userCredential) throw new Expired();
         if (!response.ok || !response.body) throw new Unavailable();
@@ -90,7 +91,10 @@ export async function checkOwnerAccess(input: OwnerAccessRequest): Promise<Owner
       const permission = await request(`/repos/${parts[0]}/${parts[1]}/collaborators/${user.login}/permission`, input.installationToken, false);
       if (numericId(object(permission.user).id) !== input.expectedUserId) throw new Unavailable();
       if (typeof permission.permission !== "string" || !["admin", "write", "read", "none"].includes(permission.permission)) throw new Unavailable();
-      return {access: permission.permission === "admin" ? "manage" : "read"};
+      if (permission.permission === "none") return {access: "denied"};
+      if (permission.permission === "admin") return {access: "manage"};
+      if (["read", "triage", "write", "maintain"].includes(String(permission.permission))) return {access: "read"};
+      throw new Unavailable();
     };
     return await Promise.race([perform(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => {controller.abort(); reject(new Unavailable());}, timeoutMs);
