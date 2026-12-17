@@ -56,7 +56,7 @@ function decode(value: unknown, minBytes: number, maxBytes: number): Buffer {
 /** Trusted runtime code supplies keys. This module does not load configuration
  * or authorize a login; callers validate payload schemas and session lifetime. */
 export class OwnerVault {
-  #activeKeyId: string;
+  #activeKeyId!: string;
   #keys = new Map<string, Buffer>();
 
   constructor(keyring: OwnerVaultKeyring) {
