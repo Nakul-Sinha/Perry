@@ -38,6 +38,20 @@ test("repository lifecycle removes only scoped control data and fences reuse", {
   const remote = new RemoteStore(pool);
   const usage = new UsageStore(pool);
   await Promise.all([store.init(), pairs.init(), remote.init(), usage.init()]);
+  await t.test("disconnect removes scoped owner records without touching another repository", async () => {
+    await pool.query(`
+      CREATE TABLE perry_owner_pending_logins (installation_id text NOT NULL, repo_id text NOT NULL);
+      CREATE TABLE perry_owner_sessions (installation_id text NOT NULL, repo_id text NOT NULL);
+      INSERT INTO perry_owner_pending_logins VALUES ('701', '801'), ('701', '802');
+      INSERT INTO perry_owner_sessions VALUES ('701', '801'), ('701', '802');
+    `);
+    await lifecycle.disconnect({installationId: "701", repoId: "801"});
+    for (const table of ["perry_owner_pending_logins", "perry_owner_sessions"]) {
+      assert.deepEqual((await pool.query("SELECT installation_id, repo_id FROM " + table)).rows,
+        [{installation_id: "701", repo_id: "802"}]);
+    }
+    await pool.query("DROP TABLE perry_owner_pending_logins, perry_owner_sessions");
+  });
   const tables = ["perry_pairing_codes", "perry_runners", "perry_remote_jobs", "perry_review_watches", "perry_slots",
     "perry_mentions", "perry_usage_reservations", "perry_usage_days", "perry_deliveries"];
   async function rows(scope: RunnerScope) {
