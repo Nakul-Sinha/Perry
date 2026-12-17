@@ -93,8 +93,7 @@ export async function checkOwnerAccess(input: OwnerAccessRequest): Promise<Owner
       if (typeof permission.permission !== "string" || !["admin", "write", "read", "none"].includes(permission.permission)) throw new Unavailable();
       if (permission.permission === "none") return {access: "denied"};
       if (permission.permission === "admin") return {access: "manage"};
-      if (["read", "triage", "write", "maintain"].includes(String(permission.permission))) return {access: "read"};
-      throw new Unavailable();
+      return {access: "read"};
     };
     return await Promise.race([perform(), new Promise<never>((_, reject) => {
       timer = setTimeout(() => {controller.abort(); reject(new Unavailable());}, timeoutMs);
