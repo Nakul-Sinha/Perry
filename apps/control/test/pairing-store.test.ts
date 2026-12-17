@@ -28,6 +28,22 @@ test("PostgreSQL scoped runner enrollment", {skip: !connectionString}, async t =
   const other = new PairingStore(peer);
   await Promise.all([store.init(), other.init()]);
 
+  await t.test("transaction-bound enrollment and revocation roll back with the caller", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const issued = await store.issueWithClient(client, scope);
+      await client.query("ROLLBACK");
+      assert.equal(await store.pair(scope, issued.code), null);
+      const existing = await store.issue(scope);
+      const runner = (await store.pair(scope, existing.code))!;
+      await client.query("BEGIN");
+      assert.equal(await store.revokeWithClient(client, scope, runner.runnerId), true);
+      await client.query("ROLLBACK");
+      assert.equal(await store.identify(scope, runner.token), runner.runnerId);
+    } finally {client.release();}
+  });
+
   await t.test("operator codes are opaque, digest-only and expire ten minutes after issuance", async () => {
     const issued = await store.issue(scope);
     assert.ok(isOpaque(issued.code), "An enrollment code must contain 256 random bits in base64url form.");
