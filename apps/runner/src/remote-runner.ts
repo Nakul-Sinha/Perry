@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { privateCacheDirectory, readRunnerIdentity, type Identity } from "./pair-cli.ts";
 import { selectModel } from "./model-review.ts";
-import { MAX_ASSESSMENT_BYTES, parseAssessment, type CodeAssessment } from "@perry/review";
+import { ASSESSMENT_VERSION, RUNNER_PROTOCOL_VERSION, MAX_ASSESSMENT_BYTES, parseAssessment, type CodeAssessment } from "@perry/review";
 
 type Request = {
   installationId: string; repoId: string; owner: string; repo: string; number: number;
@@ -21,7 +21,7 @@ const record = (v: unknown): v is Record<string,unknown> => typeof v === "object
 function lease(value: unknown, id: Identity): Lease {
   const invalid = new Error("The control service returned an invalid or out-of-scope job.");
   if (!record(value) || !record(value.request) || !record(value.refs)) throw invalid;
-  if (value.protocolVersion !== 2) throw new NeedsUpdate();
+  if (value.protocolVersion !== RUNNER_PROTOCOL_VERSION) throw new NeedsUpdate();
   const {request: r, refs, jobId, leaseToken, sourceToken} = value;
   if (typeof jobId !== "string" || !uuid.test(jobId) || typeof leaseToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(leaseToken)
     || typeof sourceToken !== "string" || !/^[!-~]{1,4096}$/.test(sourceToken)
@@ -42,7 +42,7 @@ class Revoked extends Error {
   constructor() { super("The runner identity was rejected. Check its registration with the control operator."); }
 }
 class NeedsUpdate extends Error {
-  constructor() {super("The control service rejected the runner protocol. Check the server address and update Perry so both support structured assessment protocol 2.");}
+  constructor() {super("The control service rejected the runner protocol. Check the server address and update Perry so both support structured assessment protocol 3.");}
 }
 
 async function post(id: Identity, route: string, body: object, signal: AbortSignal, timeout = 10_000) {
@@ -112,7 +112,7 @@ async function submit(id: Identity, job: Lease, bodies: Bodies, signal: AbortSig
 }
 
 export async function runRemoteOnce(id: Identity, signal: AbortSignal, assess: Assess, wait: Pause = pause): Promise<boolean> {
-  const claimed = await post(id, "claim", {protocolVersion:2}, signal, 60_000);
+  const claimed = await post(id, "claim", {protocolVersion:RUNNER_PROTOCOL_VERSION}, signal, 60_000);
   if (claimed.status === 204) return false;
   const job = lease(await parseClaim(claimed), id);
   const ending = new AbortController();
@@ -138,7 +138,7 @@ export async function runRemoteOnce(id: Identity, signal: AbortSignal, assess: A
     try { bodies = checkedBodies(await assess(job, active), job, id); }
     catch {
       active.throwIfAborted();
-      bodies = job.request.kind === "review" ? {assessment: parseAssessment({schemaVersion:"1.0", status:"failed",
+      bodies = job.request.kind === "review" ? {assessment: parseAssessment({schemaVersion:ASSESSMENT_VERSION, status:"failed",
         reason:"The paired runner could not finish the assessment.", snapshot:null, changes:[], findings:[], coverage:[], sources:[], checks:[],
         limitations:["The assessment is incomplete. Request another review to retry."], unresolvedMaterialRisk:true,
         provenance:{engineVersion:"0.0.0",profileVersion:"remote-unassessed-1",promptVersion:null,packVersion:null,
@@ -156,15 +156,15 @@ export async function runRemoteOnce(id: Identity, signal: AbortSignal, assess: A
 }
 
 export async function runRemote(args: string[]): Promise<void> {
-  const usage = "Use serve --identity PATH --cache DIR with an optional model and --test PATH [--module PATH].";
+  const usage = "Use serve --identity PATH --cache DIR with an optional model and --test PATH [--module PATH or repeated --source PATH].";
   let values;
   try {
     const result = parseArgs({args:args.slice(1), tokens:true, options:{
-      identity:{type:"string"}, cache:{type:"string"}, test:{type:"string"}, module:{type:"string"},
+      identity:{type:"string"}, cache:{type:"string"}, test:{type:"string"}, module:{type:"string"}, source:{type:"string",multiple:true},
       "anthropic-model":{type:"string"}, "openai-model":{type:"string"}, "opencode-chat-model":{type:"string"},
       "claude-cli-model":{type:"string"},
     }});
-    const names = result.tokens.map(t => t.kind === "option" ? t.name : "");
+    const names = result.tokens.filter(t => t.kind !== "option" || t.name !== "source").map(t => t.kind === "option" ? t.name : "");
     values = result.values;
     if (args[0] !== "serve" || !values.identity || !values.cache || names.length !== new Set(names).size) throw new Error();
   } catch {throw new Error(usage);}
@@ -176,7 +176,7 @@ export async function runRemote(args: string[]): Promise<void> {
   const {runLocal, approvedModel, approvedCheck} = await import(sibling("local-runner"));
   const model = approvedModel({PERRY_ANTHROPIC_MODEL:values["anthropic-model"], PERRY_OPENAI_MODEL:values["openai-model"],
     PERRY_OPENCODE_CHAT_MODEL:values["opencode-chat-model"], PERRY_CLAUDE_CLI_MODEL:values["claude-cli-model"]});
-  const check = approvedCheck(values.test, values.module);
+  const check = approvedCheck(values.test, values.module, values.source);
   const id = await readRunnerIdentity(values.identity);
   const cache = await privateCacheDirectory(values.cache);
   const stop = new AbortController();

@@ -10,7 +10,7 @@ const id = {runnerId:randomUUID(), origin:"https://perry.example", token:opaque(
 const request = {installationId:id.installationId, repoId:id.repoId, owner:"sample", repo:"app", number:3,
   isPR:true, kind:"review", text:"review", sender:"author", senderId:"4", commentId:"5"};
 const refs = {base:"a".repeat(40), head:"b".repeat(40), sameRepository:false};
-const job = () => ({jobId:randomUUID(), leaseToken:opaque(), sourceToken:opaque(), request, refs, protocolVersion:2});
+const job = () => ({jobId:randomUUID(), leaseToken:opaque(), sourceToken:opaque(), request, refs, protocolVersion:3});
 const review = remoteFixture(refs);
 const waiting = async (_ms: number, signal: AbortSignal) => { await once(signal, "abort"); };
 const ok = () => new Response(null,{status:204});
@@ -31,7 +31,7 @@ test("accepts only scoped pinned jobs and uploads one matching review", async t 
     paths.push(path);
     const body = JSON.parse(init.body as string);
     if (path.endsWith("/claim")) {
-      assert.deepEqual(body,{protocolVersion:2});
+      assert.deepEqual(body,{protocolVersion:3});
       return Response.json(j);
     }
     assert.ok(body.leaseToken === j.leaseToken);
@@ -186,7 +186,15 @@ test("serve rejects ambiguous options and uses trusted provider and check valida
 test("an unsupported control protocol stops before any assessment or source work", async t => {
   const assess = t.mock.fn(async () => review);
   const send = t.mock.method(globalThis, "fetch", async () => new Response(null, {status: 426}));
-  await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), /protocol 2/);
+  await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), /protocol 3/);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(assess.mock.callCount(), 0);
+});
+
+test("a well-shaped job from the older runtime protocol stops before source assessment", async t => {
+  const assess = t.mock.fn(async () => review);
+  const send = t.mock.method(globalThis, "fetch", async () => Response.json({...job(), protocolVersion: 2}));
+  await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), /protocol 3/);
   assert.equal(send.mock.callCount(), 1);
   assert.equal(assess.mock.callCount(), 0);
 });
@@ -201,7 +209,7 @@ test("an older control requiring an empty claim body gives a terminal upgrade di
   await assert.rejects(runRemoteOnce(id, new AbortController().signal, assess, waiting), error => {
     assert.ok(error instanceof Error);
     assert.equal(error.constructor.name, "NeedsUpdate");
-    assert.match(error.message, /server address.*protocol 2/);
+    assert.match(error.message, /server address.*protocol 3/);
     return true;
   });
   assert.equal(send.mock.callCount(), 1);

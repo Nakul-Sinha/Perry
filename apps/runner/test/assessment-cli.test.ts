@@ -38,7 +38,7 @@ for (const mode of ["bug", "clean", "unsupported", "missing"] as const) {
     assert.equal(run.status, mode === "missing" ? 1 : 0, run.stderr);
     const output = JSON.parse(run.stdout);
     const assessment = parseAssessment(output.assessment, {base, head});
-    assert.equal(assessment.schemaVersion, "1.0");
+    assert.equal(assessment.schemaVersion, "1.1");
     assert.equal(assessment.provenance.backend, "static");
     assert.equal(assessment.provenance.requestedModel, null);
     assert.equal(assessment.provenance.actualModel, null);

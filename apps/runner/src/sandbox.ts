@@ -1,5 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { safeModulePath, validateSourceSet, type SourceSetCheck } from "./source-set.ts";
+
+export { safeModulePath } from "./source-set.ts";
+export type { SourceSetCheck } from "./source-set.ts";
 
 export interface SandboxResult {
   status: "passed" | "failed" | "timed_out" | "unavailable";
@@ -10,10 +14,6 @@ const digest = /^docker\.io\/library\/node@sha256:[0-9a-f]{64}$/;
 const unavailable = (detail: string): SandboxResult => ({ status: "unavailable", detail });
 
 export interface ModuleCheck { testPath: string; modulePath: string; moduleSource: string }
-export function safeModulePath(path: string) {
-  return path.length <= 200 && path.endsWith(".mjs") && !/[^a-zA-Z0-9_./-]/.test(path)
-    && path.split("/").every(segment => /^[a-zA-Z0-9_]/.test(segment));
-}
 
 // This bootstrap receives two prevalidated paths as argv and their bytes on
 // stdin. It only writes into the new container's private tmpfs.
@@ -24,6 +24,18 @@ const files = JSON.parse(readFileSync(0, "utf8"));
 for (const [index, path] of process.argv.slice(1).entries()) {
   mkdirSync(dirname(path), {recursive: true});
   writeFileSync(path, files[index], {flag: "wx"});
+}`;
+
+// Source-set paths and bytes are copied and validated before any engine await.
+const stageSourceSet = `
+import {readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {dirname} from "node:path";
+const files = JSON.parse(readFileSync(0, "utf8"));
+mkdirSync("/tmp/source", {recursive: true});
+for (const {path, source} of files) {
+  const target = "/tmp/source/" + path;
+  mkdirSync(dirname(target), {recursive: true});
+  writeFileSync(target, source, {flag: "wx"});
 }`;
 
 // This preflight runs before the source is loaded. It also catches rootless
@@ -103,6 +115,18 @@ export function checkProfile(name: string, image: string, timeoutMs: number, mod
     ? ['umask 077; /usr/local/bin/node --input-type=module -e "$1" "$2" "$3" || exit 78; exec /usr/local/bin/node "$4" --test "$2"',
       "perry-test", stageFiles, "/tmp/source/" + moduleCheck.testPath, "/tmp/source/" + moduleCheck.modulePath, runtimeChecks]
     : ['umask 077; cat > /tmp/check.test.mjs; exec /usr/local/bin/node "$1" --test /tmp/check.test.mjs', "perry-test", runtimeChecks];
+  return containerProfile(name, image, timeoutMs, launch);
+}
+
+function sourceSetProfile(name: string, image: string, timeoutMs: number, testPath: string) {
+  const runtimeChecks = "--import=data:text/javascript," + encodeURIComponent(preflight);
+  return containerProfile(name, image, timeoutMs, [
+    'umask 077; /usr/local/bin/node --input-type=module -e "$1" || exit 78; cd /tmp/source || exit 78; exec /usr/local/bin/node "$3" --test "$2"',
+    "perry-test", stageSourceSet, "/tmp/source/" + testPath, runtimeChecks,
+  ]);
+}
+
+function containerProfile(name: string, image: string, timeoutMs: number, launch: string[]) {
   return [
     "create", "--name", name, "--rm", "--interactive", "--pull=never",
     "--network=none", "--pid=private", "--ipc=private", "--cgroupns=private",
@@ -128,19 +152,36 @@ export async function runSandboxCheck(source: string, image: string, timeoutMs =
   }
   const invalid = validateCheck(source, image, timeoutMs);
   if (invalid) return invalid;
+  const input = moduleCheck ? JSON.stringify([source, moduleCheck.moduleSource]) : source;
+  return runContainer(name => checkProfile(name, image, timeoutMs, moduleCheck), input, timeoutMs, signal);
+}
+
+/** Run one selected test with its bounded committed ES module source set. */
+export async function runSourceSetCheck(check: SourceSetCheck, image: string, timeoutMs = 10000, signal?: AbortSignal): Promise<SandboxResult> {
+  signal?.throwIfAborted();
+  const validated = validateSourceSet(check);
+  if (!validated.ok) return unavailable(validated.detail);
+  const selected = validated.value;
+  const source = selected.files.find(file => file.path === selected.testPath)!.source;
+  const invalid = validateCheck(source, image, timeoutMs);
+  if (invalid) return invalid;
+  const input = JSON.stringify(selected.files);
+  return runContainer(name => sourceSetProfile(name, image, timeoutMs, selected.testPath), input, timeoutMs, signal);
+}
+
+async function runContainer(profile: (name: string) => string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<SandboxResult> {
   const info = await podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.CgroupsVersion}}"], 10000, undefined, signal);
   signal?.throwIfAborted();
   if (info.code !== 0 || info.output !== "true v2") {
     return unavailable("Rootless local Podman with cgroup v2 is required.");
   }
   const name = "perry-check-" + randomUUID();
-  const create = checkProfile(name, image, timeoutMs, moduleCheck);
+  const create = profile(name);
   let result = unavailable("Podman could not create the check with the pinned image and required limits.");
   try {
     const created = await podman(create, 15000, undefined, signal);
     signal?.throwIfAborted();
     if (created.code === 0) {
-      const input = moduleCheck ? JSON.stringify([source, moduleCheck.moduleSource]) : source;
       const run = await podman(["start", "--attach", "--interactive", name], timeoutMs, input, signal);
       signal?.throwIfAborted();
       if (run.timedOut) result = { status: "timed_out", detail: "The check exceeded its wall-clock deadline." };

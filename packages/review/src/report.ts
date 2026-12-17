@@ -75,7 +75,10 @@ function render(input: RenderInput, result: Readiness, facts: ReadinessFacts) {
 
 export function describeCheck(check: CheckEvidence): string {
   return check.ref + " " + check.sha + ": " + check.status + ". " + check.detail + " Test: " + check.path
-    + (check.modulePath ? "; source module: " + check.modulePath : "") + "; profile: " + check.profile + "; image: " + check.image + ".";
+    + (check.modulePath ? "; source module: " + check.modulePath : "") + "; profile: " + check.profile + "; image: " + check.image + "."
+    + (check.profile === "node-source-set-v1" ? check.inputs
+      ? " Inputs: " + check.inputs.map(file => file.path + " sha256:" + file.sha256 + " (" + file.bytes + " bytes)").join("; ") + "."
+      : " The complete input manifest is unavailable." : "");
 }
 
 export function renderAssessment(assessment: CodeAssessment, facts: ReadinessFacts = UNKNOWN_READINESS) {

@@ -70,6 +70,13 @@ test("a scoped outbound runner completes a durable mention and returns its pair 
     return awaitRemote(remote,r,rev,signal);
   }),scope);
   await ready;
+  for (const protocolVersion of [undefined, 1, 2, "3"]) {
+    const response = await fetch(id.origin + "/runners/jobs/claim", {method: "POST",
+      headers: {authorization: "Bearer " + id.token, "content-type": "application/json"}, body: JSON.stringify({protocolVersion})});
+    assert.equal(response.status, 426);
+    assert.equal(grants, 0, "Incompatible runners cannot obtain a source grant or consume this job.");
+    assert.match(await response.text(), /protocol 3/);
+  }
   let assessed = 0;
   assert.equal(await runRemoteOnce(id,cancel.signal,async job => {
     assessed++;
@@ -132,7 +139,7 @@ test("service shutdown cancels an in-flight source grant and fences later remote
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const endpoint = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/runners/jobs/claim";
-  const post = () => fetch(endpoint, {method: "POST", headers: {authorization: "Bearer " + runner.token, "content-type": "application/json"}, body: '{"protocolVersion":2}'});
+  const post = () => fetch(endpoint, {method: "POST", headers: {authorization: "Bearer " + runner.token, "content-type": "application/json"}, body: '{"protocolVersion":3}'});
   const claiming = post();
   await entered.promise;
   shutdown.abort(new Error("Service stopped"));

@@ -1,4 +1,4 @@
-import { COMMENT_BUDGET_BYTES, MAX_ASSESSMENT_BYTES, parseAssessment, renderAssessment, UNKNOWN_READINESS,
+import { ASSESSMENT_VERSION, COMMENT_BUDGET_BYTES, MAX_ASSESSMENT_BYTES, parseAssessment, renderAssessment, UNKNOWN_READINESS,
   type CodeAssessment, type ReadinessFacts } from "@perry/review";
 import type { Refs } from "./worker.ts";
 
@@ -26,7 +26,7 @@ export function decodeReview(value: unknown, refs: Refs): ReviewBodies {
 }
 
 export function failedReview(reason: string): ReviewBodies {
-  return renderReview(parseAssessment({schemaVersion: "1.0", status: "failed", reason, snapshot: null,
+  return renderReview(parseAssessment({schemaVersion: ASSESSMENT_VERSION, status: "failed", reason, snapshot: null,
     changes: [], findings: [], coverage: [], sources: [], checks: [], limitations: [reason], unresolvedMaterialRisk: true,
     provenance: {engineVersion: "0.0.0", profileVersion: "control-unassessed-1", promptVersion: null, packVersion: null,
       backend: "static", requestedModel: null, actualModel: null, usage: null, tools: [{name: "node", version: process.versions.node}]}}));

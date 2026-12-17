@@ -1,6 +1,7 @@
 import * as z from "zod";
 
-export const ASSESSMENT_VERSION = "1.0" as const;
+export const ASSESSMENT_VERSION = "1.1" as const;
+export const RUNNER_PROTOCOL_VERSION = 3 as const;
 export const MAX_ASSESSMENT_BYTES = 8 * 1024 * 1024;
 export const MAX_FINDINGS = 8192;
 export const MAX_CHANGED_PATHS = 256;
@@ -45,11 +46,37 @@ export type Coverage = z.infer<typeof coverageSchema>;
 export const sourceRecordSchema = z.strictObject({ref: revision, sha, path, lineCount: line});
 export type SourceRecord = z.infer<typeof sourceRecordSchema>;
 
-export const checkSchema = z.strictObject({
+const checkFields = {
   kind: z.literal("node_test"), ref: z.enum(["merge_base", "head"]), sha, path,
-  modulePath: path.nullable(), profile: z.literal("node-single-module-v1"),
   image: z.string().regex(/^docker\.io\/library\/node@sha256:[0-9a-f]{64}$/),
   status: z.enum(["passed", "failed", "timed_out", "unavailable"]), detail: text(8192),
+};
+const inputPath = path.refine(value => value.length <= 200 && value.endsWith(".mjs") && !/[^a-zA-Z0-9_./-]/.test(value)
+  && value.split("/").every(part => /^[a-zA-Z0-9_]/.test(part)
+    && !["node_modules", "generated", "vendor", "dist", "build", "coverage", "cache", "__pycache__"].includes(part.toLowerCase()))
+  && !/\.(?:min|generated|bundle)\.mjs$/i.test(value));
+const inputManifest = z.array(z.strictObject({path: inputPath, sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().safe().min(0).max(128 * 1024)})).min(1).max(8);
+export const checkSchema = z.discriminatedUnion("profile", [
+  z.strictObject({...checkFields, modulePath: path.nullable(), profile: z.literal("node-single-module-v1")}),
+  z.strictObject({...checkFields, modulePath: z.null(), profile: z.literal("node-source-set-v1"), inputs: inputManifest.nullable()}),
+]).superRefine((check, ctx) => {
+  if (check.profile !== "node-source-set-v1") return;
+  if (check.inputs === null) {
+    if (check.status !== "unavailable") ctx.addIssue({code: "custom", message: "Executed source-set checks require a complete input manifest."});
+    return;
+  }
+  const paths = new Set<string>();
+  let bytes = 0;
+  for (const file of check.inputs) {
+    if (paths.has(file.path) || [...paths].some(other => file.path.startsWith(other + "/") || other.startsWith(file.path + "/"))) {
+      ctx.addIssue({code: "custom", message: "Source-set inputs must be unique non-overlapping files."});
+    }
+    paths.add(file.path); bytes += file.bytes;
+  }
+  if (!check.path.endsWith(".test.mjs") || !paths.has(check.path) || bytes > 512 * 1024) {
+    ctx.addIssue({code: "custom", message: "Source-set inputs must include the test and stay within the source budget."});
+  }
 });
 export type CheckEvidence = z.infer<typeof checkSchema>;
 
@@ -68,13 +95,17 @@ export const provenanceSchema = z.strictObject({
 export type Provenance = z.infer<typeof provenanceSchema>;
 
 export const assessmentSchema = z.strictObject({
-  schemaVersion: z.literal(ASSESSMENT_VERSION),
+  schemaVersion: z.enum(["1.0", "1.1"]),
   status: z.enum(["completed", "partial", "failed", "canceled", "stale", "unassessed"]),
   reason: text(8192), snapshot: snapshotSchema.nullable(),
   changes: z.array(text(16384)).max(1024), findings: z.array(findingSchema).max(MAX_FINDINGS),
   coverage: z.array(coverageSchema).max(MAX_CHANGED_PATHS), sources: z.array(sourceRecordSchema).max(MAX_SOURCE_RECORDS),
   checks: z.array(checkSchema).max(256), limitations: z.array(text(8192)).max(1024),
   unresolvedMaterialRisk: z.boolean(), provenance: provenanceSchema,
+}).superRefine((assessment, ctx) => {
+  if (assessment.schemaVersion === "1.0" && assessment.checks.some(check => check.profile !== "node-single-module-v1")) {
+    ctx.addIssue({code: "custom", message: "Source-set checks require assessment version 1.1."});
+  }
 });
 export type CodeAssessment = z.infer<typeof assessmentSchema>;
 
@@ -141,10 +172,17 @@ export function parseAssessment(value: unknown, expected?: ExpectedSource): Code
     }
   }
   const checks = new Set<string>();
+  const inputSets = new Map<string, string>();
   for (const check of parsed.checks) {
     const key = JSON.stringify([check.ref, check.path, check.modulePath]);
     if (check.sha !== snapshot[check.ref] || checks.has(key) || check.modulePath === check.path) return invalid();
     checks.add(key);
+    if (check.profile === "node-source-set-v1" && check.inputs) {
+      const group = JSON.stringify([check.profile, check.path]);
+      const paths = JSON.stringify(check.inputs.map(file => file.path).sort());
+      if (inputSets.has(group) && inputSets.get(group) !== paths) return invalid();
+      inputSets.set(group, paths);
+    }
   }
   return validateProvenance(parsed);
 }
