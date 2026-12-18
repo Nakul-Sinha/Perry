@@ -17,8 +17,9 @@ function payload(body = "@Perry review") {
   };
 }
 
-async function setup(t: TestContext, accept: (id: string, req: MentionRequest) => Promise<void>) {
-  const server = createServer(webhookHandler(secret, accept)).listen(0, "127.0.0.1");
+async function setup(t: TestContext, accept: (id: string, req: MentionRequest) => Promise<void>,
+  revoke?: (id: string, userId: string) => Promise<void>) {
+  const server = createServer(webhookHandler(secret, accept, revoke)).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const addr = server.address();
@@ -45,6 +46,30 @@ test("requires a direct address outside quotations and code", () => {
     "    @Perry review", "\t@Perry review", "@Perryman review", "Example: @Perry review", "@Perry", "<!-- @Perry review -->"]) {
     assert.equal(parseMention(example, true), null, example);
   }
+});
+
+test("accepts only signed, valid app authorization revocations and waits for storage", async t => {
+  const calls: string[][] = [];
+  let fail = false;
+  const send = await setup(t, async () => assert.fail("not a mention"), async (id, userId) => {
+    if (fail) throw new Error("storage failed");
+    calls.push([id,userId]);
+  });
+  const headers = {"x-github-event":"github_app_authorization"};
+  const body = JSON.stringify({action:"revoked",sender:{id:5,type:"User"}});
+  assert.equal(await send(body,{...headers,"x-hub-signature-256":"sha256="+"0".repeat(64)}),401);
+  assert.equal(await send(body,{...headers,"x-github-delivery":"invalid"}),400);
+  for (const payload of [{action:"revoked"},{action:"changed",sender:{id:5,type:"User"}},
+    {action:"revoked",sender:{id:9007199254740992,type:"User"}},{action:"revoked",sender:{id:5,type:"Bot"}}]) {
+    assert.equal(await send(JSON.stringify(payload),headers),400);
+  }
+  assert.equal(await send("}",headers),400);
+  assert.equal(await send("a".repeat(300_000),headers),413);
+  fail = true; assert.equal(await send(body,headers),503);
+  fail = false; assert.equal(await send(body,headers),202);
+  assert.deepEqual(calls,[[delivery,"5"]]);
+  assert.equal(await send(body,headers),202);
+  assert.deepEqual(calls,[[delivery,"5"],[delivery,"5"]]);
 });
 
 test("authenticates exact UTF-8 bytes and passes a scoped request to storage", async t => {
