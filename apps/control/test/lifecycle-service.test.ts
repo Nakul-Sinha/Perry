@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { Pool } from "pg";
 import { repositoryScope } from "../src/lifecycle-store.ts";
 import { PairingStore } from "../src/pairing-store.ts";
+import { Store } from "../src/store.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -64,10 +65,15 @@ test("operators disconnect a stopped service and startup stays fenced until expl
     const pairs = new PairingStore(fixturePool);
     await pairs.init();
     await pairs.issue(scope);
+    await new Store(fixturePool).init();
   } finally { await fixturePool.end(); }
   await admin.query(`INSERT INTO ${schema}.perry_pairing_codes (code_digest, installation_id, repo_id, expires_at)
     VALUES ('expired-selected', $1, $2, clock_timestamp() - interval '1 minute'),
       ('expired-neighbor', $1, '7003', clock_timestamp() - interval '1 minute')`, [scope.installationId, scope.repoId]);
+  await admin.query(`INSERT INTO ${schema}.perry_mentions (scope,comment_id,request,state)
+    VALUES ($1,'1',$2::jsonb,'done'), ($3,'1',$4::jsonb,'done')`,
+    [JSON.stringify([scope.installationId,scope.repoId,1]),JSON.stringify(scope),
+      JSON.stringify([scope.installationId,"7003",1]),JSON.stringify({...scope,repoId:"7003"})]);
 
   async function start() {
     const selected = await port();
@@ -92,6 +98,17 @@ test("operators disconnect a stopped service and startup stays fenced until expl
   const remaining = await admin.query(`SELECT code_digest FROM ${schema}.perry_pairing_codes ORDER BY code_digest`);
   assert.equal(remaining.rowCount, 2);
   assert.ok(remaining.rows.some(row => row.code_digest === "expired-neighbor"));
+  let observed = false;
+  for (let attempt = 0; attempt < 100 && !observed; attempt++) {
+    const rows = await admin.query(`SELECT retention_observed_at IS NOT NULL AS observed FROM ${schema}.perry_mentions WHERE scope=$1`,
+      [JSON.stringify([scope.installationId,scope.repoId,1])]);
+    observed = rows.rows[0].observed;
+    if (!observed) await sleep(50);
+  }
+  assert.ok(observed);
+  const neighborObservation = await admin.query(`SELECT retention_observed_at FROM ${schema}.perry_mentions WHERE scope=$1`,
+    [JSON.stringify([scope.installationId,"7003",1])]);
+  assert.equal(neighborObservation.rows[0].retention_observed_at,null);
   await assert.rejects(command("--disconnect"), failure("Stop all control processes"));
   let leasePid: number | undefined;
   for (let attempt = 0; attempt < 50 && !leasePid; attempt++) {

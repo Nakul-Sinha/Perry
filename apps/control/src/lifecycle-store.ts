@@ -118,7 +118,7 @@ export class LifecycleStore {
       // Delete enrollment codes before runner identities so an exchange that was
       // already in flight cannot leave a new identity behind the purge.
       const tables = ["perry_protected_reports", "perry_owner_pending_logins", "perry_owner_sessions", "perry_pairing_codes", "perry_runners", "perry_remote_jobs", "perry_review_watches",
-        "perry_slots", "perry_mentions", "perry_mention_tombstones", "perry_usage_reservations", "perry_usage_days", "perry_deliveries"];
+        "perry_slots", "perry_mentions", "perry_mention_tombstones", "perry_retention_cursors", "perry_usage_reservations", "perry_usage_days", "perry_deliveries"];
       for (const table of tables) {
         const exists = await client.query("SELECT to_regclass($1) AS relation", [table]);
         if (!exists.rows[0]!.relation) continue;

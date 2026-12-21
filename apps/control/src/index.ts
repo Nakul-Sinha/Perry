@@ -23,6 +23,7 @@ import { OwnerGitHub } from "./owner-github.ts";
 import { checkOwnerAccess } from "./owner-access.ts";
 import { ownerHttp } from "./owner-http.ts";
 import { ReportStore } from "./report-store.ts";
+import { RetentionObservationStore } from "./retention-observation.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -137,6 +138,7 @@ async function main() {
     });
     const store = new Store(pool, ownerSettings ? {appId: required("PERRY_APP_ID"), origin: ownerSettings.origin} : undefined);
     await store.init();
+    const retentionObservations = new RetentionObservationStore(pool);
     const reports = ownerSettings ? new ReportStore(pool) : undefined;
     await reports?.init();
     const usage = new UsageStore(pool);
@@ -204,6 +206,7 @@ async function main() {
     const maintenance = async () => {
       let ownerCleanupDue = 0;
       let pairingCleanupDue = 0;
+      let retentionObservationDue = 0;
       while (!stopping) {
         try { await store.pollOne(scope, watch => checkReview({...watch, signal: AbortSignal.any([watch.signal, shutdown.signal])}, github)); }
         catch { if (!stopping) console.error("Review freshness checking will retry."); }
@@ -216,6 +219,11 @@ async function main() {
           pairingCleanupDue = Date.now() + 5 * 60_000;
           try { await pairs.cleanupExpired(scope); }
           catch { if (!stopping) console.error("Expired pairing code cleanup will retry."); }
+        }
+        if (Date.now() >= retentionObservationDue && !stopping) {
+          retentionObservationDue = Date.now() + 5 * 60_000;
+          try { await retentionObservations.observe(scope); }
+          catch { if (!stopping) console.error("Review retention observation will retry."); }
         }
         await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
       }
