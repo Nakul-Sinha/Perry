@@ -2,7 +2,7 @@ import {MAX_ASSESSMENT_BYTES, parseAssessment, type CodeAssessment} from "@perry
 
 // Kept aligned with runner model-context and history-context filters without
 // importing runner-private modules. These patterns cannot detect every secret.
-const knownToken = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/i;
+const knownToken = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|ghs_[0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/i;
 const assignedSecret = /\b(?:password|passwd|secret|token|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]+["']/i;
 const credentialHeader = /\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@)/i;
 
