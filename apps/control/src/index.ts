@@ -135,7 +135,7 @@ async function main() {
       appId: required("PERRY_APP_ID"), botId: required("PERRY_BOT_ID"),
       privateKey: await readFile(required("PERRY_APP_KEY_FILE"), "utf8"),
     });
-    const store = new Store(pool);
+    const store = new Store(pool, ownerSettings ? {appId: required("PERRY_APP_ID"), origin: ownerSettings.origin} : undefined);
     await store.init();
     const reports = ownerSettings ? new ReportStore(pool) : undefined;
     await reports?.init();
