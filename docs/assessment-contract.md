@@ -39,7 +39,7 @@ Legacy text-only stored results have no proven structured coverage. A controller
 
 Canonical assessments are bounded to 8 MiB, 8192 accepted findings, 256 changed paths and 8192 source records. Limits are exported for consistent CLI, HTTP and persistence handling. Overflow is rejected with a constant diagnostic; no accepted finding is silently sliced off. Parse diagnostics contain no raw values from rejected input.
 
-The renderer returns complete text. Publication still needs its own comment budget and protected overflow report handling. A controller must persist the validated assessment before shortening a publication and must mark incomplete access honestly. Display strings are escaped as literal source data, including mentions, links, HTML, backticks and control characters.
+The renderer returns complete text. Control applies a comment budget and persists a validated assessment before publishing a protected overflow link. Every report read requires current repository access and a valid session. If storage, access or the known-pattern disclosure screen is unavailable, publication stays incomplete and provisional. Display strings are escaped as literal source data, including mentions, links, HTML, backticks and control characters.
 
 ## Verification
 
