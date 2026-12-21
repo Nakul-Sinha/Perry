@@ -8,7 +8,8 @@ import {ReportStore} from "../src/report-store.ts";
 import {assessmentFixture} from "./support/assessment.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
-const scope = {appId:"1", installationId:"2", repoId:"3"};
+// Advisory locks span schemas, so this suite needs its own repository scope.
+const scope = {appId:"1", installationId:"9473182340194", repoId:"3"};
 const refs = {base:"a".repeat(40), head:"b".repeat(40)};
 
 test("protected reports bind immutable stored assessments to repository and lifecycle", {skip: !connectionString}, async t => {

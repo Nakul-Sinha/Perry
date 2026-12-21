@@ -10,7 +10,8 @@ import {assessmentFixture} from "./support/assessment.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 const refs = {base: "a".repeat(40), head: "b".repeat(40)};
-const request = {installationId:"2", repoId:"3", owner:"example", repo:"repo", number:1, commentId:"10",
+// Advisory locks span schemas, so this suite needs its own repository scope.
+const request = {installationId:"9473182340195", repoId:"3", owner:"example", repo:"repo", number:1, commentId:"10",
   sender:"maintainer", senderId:"4", kind:"review" as const, text:"review", isPR:true};
 const options = {appId:"1", origin:"https://perry.example"};
 
@@ -47,7 +48,7 @@ test("protected overflow is durable before publication, retry-stable and fails c
         assert.equal(rows.rowCount, 1);
         assert.ok(body.includes(rows.rows[0].id));
         assert.deepEqual(rows.rows[0].assessment, assessment);
-        assert.ok(Buffer.byteLength(body + "\n\n<!-- perry:2:3:1:findings -->") <= COMMENT_BUDGET_BYTES);
+        assert.ok(Buffer.byteLength(body + `\n\n<!-- perry:${request.installationId}:${request.repoId}:${request.number}:findings -->`) <= COMMENT_BUDGET_BYTES);
       }
       comments.set(slot,{id,body});
       if (slot === "findings" && loseReceipt) {loseReceipt = false; throw new Error("lost receipt");}
