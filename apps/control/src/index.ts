@@ -22,6 +22,7 @@ import { OwnerStore } from "./owner-store.ts";
 import { OwnerGitHub } from "./owner-github.ts";
 import { checkOwnerAccess } from "./owner-access.ts";
 import { ownerHttp } from "./owner-http.ts";
+import { ReportStore } from "./report-store.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -136,6 +137,8 @@ async function main() {
     });
     const store = new Store(pool);
     await store.init();
+    const reports = ownerSettings ? new ReportStore(pool) : undefined;
+    await reports?.init();
     const usage = new UsageStore(pool);
     if (limit !== undefined) await usage.init();
     const pairs = new PairingStore(pool);
@@ -144,7 +147,7 @@ async function main() {
     const owners = ownerSettings ? new OwnerStore(pool, ownerSettings.vault) : undefined;
     await owners?.init();
     const ownerRoutes = owners && ownerSettings ? ownerHttp({scope: ownerScope, origin: ownerSettings.origin,
-      callbackUrl: ownerSettings.origin + "/owner/callback", store: owners, pairs,
+      callbackUrl: ownerSettings.origin + "/owner/callback", store: owners, pairs, ...(reports ? {reports} : {}),
       github: new OwnerGitHub({clientId: ownerSettings.clientId, callbackUrl: ownerSettings.origin + "/owner/callback",
         clientSecret: ownerSettings.clientSecret}),
       currentAccess: async ({userId, userToken}) => {
