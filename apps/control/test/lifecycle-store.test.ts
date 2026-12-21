@@ -259,7 +259,7 @@ test("disconnect works before service schema creation and preserves unmapped leg
   await lifecycle.disconnect(scope);
   await new Store(pool).init();
   const row = await pool.query("SELECT * FROM perry_deliveries");
-  assert.deepEqual(row.rows, [{id: "legacy-fixture", installation_id: null, repo_id: null}]);
+  assert.deepEqual(row.rows, [{id: "legacy-fixture", installation_id: null, repo_id: null, mention_id: null, received_at: null}]);
   await lifecycle.disconnect(scope);
   assert.equal((await pool.query("SELECT id FROM perry_deliveries")).rowCount, 1);
 });

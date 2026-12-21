@@ -26,6 +26,8 @@ const ddl = `
   CREATE TABLE IF NOT EXISTS perry_deliveries (id text PRIMARY KEY);
   ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS installation_id text;
   ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS repo_id text;
+  ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS mention_id bigint;
+  ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS received_at timestamptz;
   CREATE TABLE IF NOT EXISTS perry_mentions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     scope text NOT NULL,
@@ -152,16 +154,18 @@ export class Store {
     // Serialize admission for one thread so visible jobs have stable commit order.
     // Admission and processing use distinct lock namespaces.
     await withRepositoryAccess(this.pool, request, async client => {
-      await client.query(`
-      WITH admission AS MATERIALIZED (SELECT pg_advisory_xact_lock(185300, hashtext($2))),
-           received AS (
-             INSERT INTO perry_deliveries (id, installation_id, repo_id) SELECT $1, $5, $6 FROM admission
-             ON CONFLICT DO NOTHING RETURNING id
-           )
-      INSERT INTO perry_mentions (scope, comment_id, request)
-      SELECT $2, $3, $4::jsonb FROM received
-      ON CONFLICT (scope, comment_id) DO NOTHING
-      `, [deliveryId, scope, request.commentId, JSON.stringify(request), request.installationId, request.repoId]);
+      // Take the lock before the statements below acquire their snapshots.
+      await client.query("SELECT pg_advisory_xact_lock(185300, hashtext($1))", [scope]);
+      const received = await client.query(`
+        INSERT INTO perry_deliveries (id, installation_id, repo_id, received_at)
+        VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT DO NOTHING RETURNING id
+      `, [deliveryId, request.installationId, request.repoId]);
+      if (!received.rowCount) return;
+      await client.query(`INSERT INTO perry_mentions (scope, comment_id, request) VALUES ($1, $2, $3::jsonb)
+        ON CONFLICT (scope, comment_id) DO NOTHING`, [scope, request.commentId, JSON.stringify(request)]);
+      const mention = await client.query<{id: string}>("SELECT id FROM perry_mentions WHERE scope=$1 AND comment_id=$2", [scope, request.commentId]);
+      if (!mention.rows[0]) throw new Error("Could not map delivery to mention.");
+      await client.query("UPDATE perry_deliveries SET mention_id=$2 WHERE id=$1", [deliveryId, mention.rows[0].id]);
     });
   }
 
