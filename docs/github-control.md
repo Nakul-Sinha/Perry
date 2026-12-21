@@ -181,6 +181,8 @@ Reconnect clears the disconnected marker only. Issue a new enrollment code and p
 
 Published GitHub comments, provider/client retention, database backups, already issued GitHub source grants and local files have separate lifetimes. Legacy delivery rows created before repository mapping contain only delivery UUIDs and cannot be assigned to a scope for this purge. While control is running, it attempts to remove up to 100 expired pairing codes for its configured repository about every five minutes; live codes and runner identities are retained. Automatic uninstall handling and scheduled result retention remain pending.
 
+The disconnect purge also removes scoped request deduplication records. After an explicit reconnect, a captured valid webhook may be accepted again, including with a different delivery ID. Keep webhook secrets private and rotate a compromised secret before reconnecting. Automatic review-data retirement is not enabled; future retirement must preserve deduplication while the repository remains connected and must not run alongside older control versions that ignore those records.
+
 On each stopped control/runner device, identify the exact owned cache at `CACHE_ROOT/INSTALLATION_ID/REPOSITORY_ID.git` and the selected private runner identity file. Resolve and verify those paths inside the intended private directory before removing them using the device's normal file tools. Never delete a developer's working clone as cache cleanup. Apply the documented backup expiry policy and review any published comments separately. Cleanup after a lost service lease aborts active assessment and source requests before releasing healthy publication fences.
 
 ### Repeatable checks

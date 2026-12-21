@@ -28,6 +28,11 @@ const ddl = `
   ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS repo_id text;
   ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS mention_id bigint;
   ALTER TABLE perry_deliveries ADD COLUMN IF NOT EXISTS received_at timestamptz;
+  CREATE TABLE IF NOT EXISTS perry_mention_tombstones (
+    scope text NOT NULL,
+    comment_id text NOT NULL,
+    PRIMARY KEY (scope, comment_id)
+  );
   CREATE TABLE IF NOT EXISTS perry_mentions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     scope text NOT NULL,
@@ -161,6 +166,8 @@ export class Store {
         VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT DO NOTHING RETURNING id
       `, [deliveryId, request.installationId, request.repoId]);
       if (!received.rowCount) return;
+      const retired = await client.query("SELECT 1 FROM perry_mention_tombstones WHERE scope=$1 AND comment_id=$2", [scope, request.commentId]);
+      if (retired.rowCount) return;
       await client.query(`INSERT INTO perry_mentions (scope, comment_id, request) VALUES ($1, $2, $3::jsonb)
         ON CONFLICT (scope, comment_id) DO NOTHING`, [scope, request.commentId, JSON.stringify(request)]);
       const mention = await client.query<{id: string}>("SELECT id FROM perry_mentions WHERE scope=$1 AND comment_id=$2", [scope, request.commentId]);

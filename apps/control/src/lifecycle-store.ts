@@ -118,7 +118,7 @@ export class LifecycleStore {
       // Delete enrollment codes before runner identities so an exchange that was
       // already in flight cannot leave a new identity behind the purge.
       const tables = ["perry_protected_reports", "perry_owner_pending_logins", "perry_owner_sessions", "perry_pairing_codes", "perry_runners", "perry_remote_jobs", "perry_review_watches",
-        "perry_slots", "perry_mentions", "perry_usage_reservations", "perry_usage_days", "perry_deliveries"];
+        "perry_slots", "perry_mentions", "perry_mention_tombstones", "perry_usage_reservations", "perry_usage_days", "perry_deliveries"];
       for (const table of tables) {
         const exists = await client.query("SELECT to_regclass($1) AS relation", [table]);
         if (!exists.rows[0]!.relation) continue;
@@ -129,7 +129,7 @@ export class LifecycleStore {
           `);
           if (mapped.rows[0]!.count !== 2) continue;
         }
-        const condition = ["perry_review_watches", "perry_slots", "perry_mentions"].includes(table)
+        const condition = ["perry_review_watches", "perry_slots", "perry_mentions", "perry_mention_tombstones"].includes(table)
           ? "scope::jsonb->>0 = $1 AND scope::jsonb->>1 = $2" : "installation_id = $1 AND repo_id = $2";
         await client.query("DELETE FROM " + table + " WHERE " + condition, [scope.installationId, scope.repoId]);
       }
