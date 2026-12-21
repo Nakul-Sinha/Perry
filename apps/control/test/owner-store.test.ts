@@ -7,7 +7,8 @@ import {OwnerStore, OwnerStoreError, type OwnerScope} from "../src/owner-store.t
 import {OwnerVault} from "../src/owner-vault.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
-const scope: OwnerScope = {appId: "1", installationId: "2", repoId: "3"};
+// Advisory locks span schemas, so this suite needs its own repository scope.
+const scope: OwnerScope = {appId: "1", installationId: "9473182340196", repoId: "3"};
 const hash = (n: number) => n.toString(16).padStart(64, "0");
 const verifier = Buffer.from("synthetic verifier");
 const credentials = Buffer.from("synthetic credential");

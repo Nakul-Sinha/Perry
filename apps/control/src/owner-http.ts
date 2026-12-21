@@ -4,6 +4,8 @@ import type {PoolClient} from "pg";
 import type {OwnerScope, OwnerStore} from "./owner-store.ts";
 import type {OwnerGitHub} from "./owner-github.ts";
 import type {OwnerAccess} from "./owner-access.ts";
+import type {ReportStore} from "./report-store.ts";
+import {decodeDisclosableAssessment} from "./report-disclosure.ts";
 
 const opaque = /^[A-Za-z0-9_-]{43}$/;
 const names = {pending: "__Host-PerryPending", session: "__Host-PerrySession", csrf: "__Host-PerryCsrf"};
@@ -25,6 +27,7 @@ export interface OwnerHttpOptions {
   github: GitHub;
   store: Store;
   pairs: {issueWithClient(client: PoolClient, scope: OwnerScope): Promise<{code: string; expiresAt: Date}>};
+  reports?: Pick<ReportStore, "getWithClient">;
   currentAccess(input: {scope: OwnerScope; userId: string; userToken: string}): Promise<OwnerAccess>;
 }
 
@@ -113,8 +116,9 @@ export function ownerHttp(options: OwnerHttpOptions) {
         if (!completed) return reply(403, "Request unavailable.", {"Set-Cookie":[clearPending]});
         return redirect("/owner/setup", [clearPending, cookie(names.session, session, 28800), cookie(names.csrf, csrf, 28800)]);
       }
-      if (!["/owner/setup", "/owner/logout", "/owner/pairing"].includes(url.pathname) || url.search) return fail(404);
-      if (url.pathname === "/owner/setup" ? req.method !== "GET" : req.method !== "POST") return fail(405);
+      const report = /^\/owner\/reports\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
+      if ((!report && !["/owner/setup", "/owner/logout", "/owner/pairing"].includes(url.pathname)) || url.search) return fail(404);
+      if (url.pathname === "/owner/setup" || report ? req.method !== "GET" : req.method !== "POST") return fail(405);
       const session = jar.get(names.session), csrfCookie = jar.get(names.csrf);
       if (!session || !opaque.test(session) || !csrfCookie || !opaque.test(csrfCookie)) return fail(401);
       const loaded = await store.loadSession(scope, hash(session));
@@ -135,6 +139,14 @@ export function ownerHttp(options: OwnerHttpOptions) {
       if (access.access === "expired") {await store.logout(scope, hash(session)); return reply(401, "Session expired.", {"Set-Cookie":clearSession});}
       if (access.access === "unavailable") return fail(503);
       if (!["read", "manage"].includes(access.access) || url.pathname === "/owner/pairing" && access.access !== "manage") return fail(403);
+      if (report) {
+        if (!options.reports) return fail(404);
+        const retrieved = await store.withSession(scope, loaded, client => options.reports!.getWithClient(client, scope, report[1]!));
+        if (!retrieved) return fail(401);
+        const assessment = retrieved.value && decodeDisclosableAssessment(retrieved.value.assessment);
+        if (!assessment) return fail(404);
+        return reply(200, `<h1>Stored Perry assessment</h1><p>Historical assessment. Current pull request status is not established by this page.</p><pre>${escape(JSON.stringify(assessment, null, 2))}</pre>`);
+      }
       if (url.pathname === "/owner/pairing") {
         const issued = await store.withSession(scope, loaded, client => options.pairs.issueWithClient(client, scope));
         if (!issued) return fail(401);

@@ -1,8 +1,8 @@
 # GitHub control pilot
 
-The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Optional owner sign-in and pairing are described below. Protected full reports and complete merge-prerequisite evaluation remain in the execution plan.
+The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Optional owner sign-in, pairing and protected overflow reports are described below. Complete merge-prerequisite evaluation remains in the execution plan.
 
-Reviews persist an immutable [structured assessment](assessment-contract.md). Scores and comments are derived from validated evidence and current GitHub facts, never recovered by parsing old Markdown. Text-only historical results keep their findings with provisional 0/10 readiness until a new review runs. Comment overflow preserves the complete assessment in storage and marks publication incomplete. Protected report access remains pending. Deploy matching control and runner versions; claim protocol 3 rejects older runners before assigning work.
+Reviews persist an immutable [structured assessment](assessment-contract.md). Scores and comments are derived from validated evidence and current GitHub facts, never recovered by parsing old Markdown. Text-only historical results keep their findings with provisional 0/10 readiness until a new review runs. If owner setup is enabled and a report passes the disclosure screen, an overflow comment links to a protected complete assessment. The summary remains provisional HOLD. Deploy matching control and runner versions; claim protocol 3 rejects older runners before assigning work.
 
 Automated tests simulate GitHub responses. Live private-installation acceptance is still tracked in [#6](https://github.com/Nakul-Sinha/Perry/issues/6); live Anthropic acceptance is separate in [#5](https://github.com/Nakul-Sinha/Perry/issues/5). Do not treat either as verified by the other.
 
@@ -157,7 +157,7 @@ pnpm --filter @perry/control start --retry INSTALLATION_ID REPOSITORY_ID ISSUE_N
 
 Replace the uppercase placeholders with the original numeric identifiers. The configured installation/repository IDs must match. This command needs `DATABASE_URL`, `PERRY_INSTALLATION_ID`, and `PERRY_REPOSITORY_ID`; it requeues only a matching failed request, preserves its stored result/slots, and exits. A running configured service then processes it. No match exits with failure. The command does not resolve ambiguous external state itself.
 
-Oversized results become an explicit incomplete report. The pilot does not yet host overflow artifacts, and it must not claim its shortened publication contains every finding. Use the local command on the recorded commits to inspect a result outside the comment budget.
+Oversized results remain explicitly incomplete in the PR comments. When owner setup is enabled, Perry first stores the validated assessment and, if it passes a known-pattern disclosure screen, publishes a bounded finding index with a protected report link. The report remains available without the runner, displays escaped historical assessment data and does not establish current PR status. Every read rechecks current repository access and the session fence. A report ID is only a locator. If setup, storage or screening is unavailable, no link is published and the summary remains HOLD. The screen detects selected known token patterns; it cannot guarantee that every secret or sensitive value is found. Use the local command on the recorded commits when protected access is unavailable.
 
 ## Verification and remaining gates
 
@@ -198,4 +198,4 @@ Set `PERRY_TEST_DATABASE_URL` through the test runtime to a dedicated disposable
 
 Live verification remains a separate maintainer task in #6: choose a private test repository and development installation, verify authorization, actual owned comments, a question reply, and redelivery/recovery. Record sanitized results. #5 separately verifies actual Anthropic review quality and billing-route acceptance on the synthetic fixture set. Neither issue closes solely because this pilot's automated tests pass.
 
-Automatic uninstall handling, scheduled retention, complete readiness rules, inline conversations, managed execution and hosted overflow reports remain outside this pilot. Follow the [V1 execution plan](v1-execution-plan.md) before exposing it as a general public multi-tenant review service.
+Automatic uninstall handling, scheduled report retention, complete readiness rules, inline conversations and managed execution remain outside this pilot. Follow the [V1 execution plan](v1-execution-plan.md) before exposing it as a general public multi-tenant review service.

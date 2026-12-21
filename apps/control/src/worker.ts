@@ -2,8 +2,8 @@ import type { CommentSlot, GitHubGateway } from "./github.ts";
 import type { MentionRequest } from "./intake.ts";
 import type { Job } from "./store.ts";
 import { reviseReadiness, unavailableReadiness, type ReadinessRevision } from "./readiness.ts";
-import { decodeReview, failedReview, publicationFindings, type ReviewBodies } from "./review-result.ts";
-import type { CodeAssessment } from "@perry/review";
+import { COMMENT_CONTENT_BYTES, decodeReview, failedReview, needsProtectedReport, protectedFindings, publicationFindings, type ReviewBodies } from "./review-result.ts";
+import { COMMENT_BUDGET_BYTES, type CodeAssessment } from "@perry/review";
 
 export interface Refs { base: string; head: string; sameRepository?: boolean }
 export interface Observation extends Refs { closed: boolean }
@@ -18,6 +18,9 @@ const stale = "The pull request changed during this review. Request a new review
 export async function processMention(r: MentionRequest, job: Job, github: Gateway, evaluate: Evaluate): Promise<PublishedReview | void> {
   async function write(slot: CommentSlot, body: string) {
     job.signal.throwIfAborted();
+    const name = slot === "answer" ? "answer-" + r.commentId : slot;
+    const marker = `<!-- perry:${r.installationId}:${r.repoId}:${r.number}:${name} -->`;
+    if (Buffer.byteLength(body.trimEnd() + "\n\n" + marker) > COMMENT_BUDGET_BYTES) throw new Error("Comment exceeds the publication budget.");
     const saved = await job.getSlot(slot);
     job.signal.throwIfAborted();
     const reserve = saved === null ? () => job.markCreating(slot) : undefined;
@@ -44,7 +47,7 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
       bodies = r.kind === "review" ? failedReview("Source acquisition or assessment failed. Request another review to retry.")
         : { answer: "## Perry answer\n\nThe requested source could not be assessed. Ask again to retry." };
     }
-    if ("answer" in bodies && Buffer.byteLength(bodies.answer) > 58_000) bodies = {answer: "## Perry answer\n\nThe answer exceeds the comment budget. Please narrow the question."};
+    if ("answer" in bodies && Buffer.byteLength(bodies.answer) > COMMENT_CONTENT_BYTES) bodies = {answer: "## Perry answer\n\nThe answer exceeds the comment budget. Please narrow the question."};
     assessment = {refs: current, bodies};
     await job.saveResult(assessment);
   }
@@ -68,7 +71,19 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
     return refs;
   }
   const review = decodeReview(bodies, refs);
-  await write("findings", publicationFindings(review) + stamp);
+  let findings = publicationFindings(review);
+  if (review.assessment && needsProtectedReport(review.assessment) && job.createProtectedReport) {
+    let link: string | null = null;
+    try { link = await job.createProtectedReport(refs, review.assessment); }
+    catch { job.signal.throwIfAborted(); }
+    if (link) findings = protectedFindings(review.assessment, link);
+    if (!await fresh()) {
+      await write("findings", "## Bugs and suggested fixes\n\n" + stale + stamp);
+      await write("summary", hold(stale) + stamp);
+      return refs;
+    }
+  }
+  await write("findings", findings + stamp);
   const facts = github.readiness ? await github.readiness(r, refs, job.signal) : unavailableReadiness(refs);
   const revision = reviseReadiness(review.assessment ?? null, facts);
   if (facts.freshness === "stale" || !await fresh()) {

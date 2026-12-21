@@ -6,12 +6,16 @@ import { parseAssessment, type CodeAssessment } from "@perry/review";
 import { RESULT_BYTES } from "./review-result.ts";
 import { assertRepositoryActive, LifecycleError, LifecycleStore, repositoryScope, withRepositoryAccess } from "./lifecycle-store.ts";
 import type { RunnerScope } from "./pairing-store.ts";
+import { ReportStore } from "./report-store.ts";
+import { decodeDisclosableAssessment } from "./report-disclosure.ts";
+import type { Refs } from "./worker.ts";
 
 type Slot = "summary" | "findings" | "answer";
 export interface Job {
   readonly signal: AbortSignal;
   loadResult<T>(): Promise<T | null>;
   saveResult<T>(result: T): Promise<void>;
+  createProtectedReport?(refs: Refs, assessment: CodeAssessment): Promise<string | null>;
   getSlot(slot: Slot): Promise<string | null>;
   markCreating(slot: Slot): Promise<void>;
   saveSlot(slot: Slot, commentId: string): Promise<void>;
@@ -60,7 +64,10 @@ const ddl = `
   ORDER BY m.scope, m.id DESC ON CONFLICT DO NOTHING;
 `;
 
-function createJob(client: PoolClient, id: string, scope: string, request: MentionRequest, signal: AbortSignal): Job {
+type ReportOptions = Readonly<{appId: string; origin: string}>;
+
+function createJob(client: PoolClient, id: string, scope: string, request: MentionRequest, signal: AbortSignal,
+  reports?: {store: ReportStore; options: ReportOptions}): Job {
   const slotName = (slot: Slot) => {
     signal.throwIfAborted();
     if (request.kind === "review" && (slot === "summary" || slot === "findings")) return slot;
@@ -83,6 +90,17 @@ function createJob(client: PoolClient, id: string, scope: string, request: Menti
         WHERE id = $1 AND (result IS NULL OR result = $2::jsonb)
       `, [id, json]);
       if (saved.rowCount !== 1) throw new Error("The stored result is immutable.");
+    },
+    async createProtectedReport(refs, assessment) {
+      signal.throwIfAborted();
+      if (!reports || request.kind !== "review") return null;
+      const checked = decodeDisclosableAssessment(assessment);
+      if (!checked) return null;
+      const report = await reports.store.createWithClient(client,
+        {appId: reports.options.appId, installationId: request.installationId, repoId: request.repoId},
+        {mentionId: id, refs, assessment: checked});
+      signal.throwIfAborted();
+      return reports.options.origin + "/owner/reports/" + report.id;
     },
     async getSlot(slot) {
       const row = await client.query<{comment_id: string}>(
@@ -110,7 +128,17 @@ function createJob(client: PoolClient, id: string, scope: string, request: Menti
 
 export class Store {
   private readonly pool: Pool;
-  constructor(pool: Pool) { this.pool = pool; }
+  private readonly reports?: {store: ReportStore; options: ReportOptions};
+  constructor(pool: Pool, options?: ReportOptions) {
+    this.pool = pool;
+    if (options) {
+      let origin: URL;
+      try { origin = new URL(options.origin); } catch { throw new Error("Invalid protected report origin."); }
+      if (!/^[1-9][0-9]{0,19}$/.test(options.appId) || options.origin.length > 300 || origin.protocol !== "https:"
+        || origin.origin !== options.origin || origin.username || origin.password) throw new Error("Invalid protected report configuration.");
+      this.reports = {store: new ReportStore(pool), options: {appId: options.appId, origin: options.origin}};
+    }
+  }
 
   async init(): Promise<void> {
     await new LifecycleStore(this.pool).init();
@@ -211,7 +239,9 @@ export class Store {
             if (!row) continue;
             if (row.attempts <= maxAttempts) {
               try {
-                const refs = await process(row.request, createJob(client, id, scope, row.request, signal));
+                const fencedReports = repository && repository.installationId === row.request.installationId && repository.repoId === row.request.repoId
+                  ? this.reports : undefined;
+                const refs = await process(row.request, createJob(client, id, scope, row.request, signal, fencedReports));
                 signal.throwIfAborted();
                 if (refs && row.request.kind === "review") {
                   const {readiness = null, ...reviewed} = refs;
