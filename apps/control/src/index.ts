@@ -199,9 +199,15 @@ async function main() {
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     const maintenance = async () => {
+      let ownerCleanupDue = 0;
       while (!stopping) {
         try { await store.pollOne(scope, watch => checkReview({...watch, signal: AbortSignal.any([watch.signal, shutdown.signal])}, github)); }
         catch { if (!stopping) console.error("Review freshness checking will retry."); }
+        if (owners && Date.now() >= ownerCleanupDue && !stopping) {
+          ownerCleanupDue = Date.now() + 5 * 60_000;
+          try { await owners.cleanup(); }
+          catch { if (!stopping) console.error("Expired owner session cleanup will retry."); }
+        }
         await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
       }
     };
