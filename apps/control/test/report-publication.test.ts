@@ -31,10 +31,10 @@ test("protected overflow is durable before publication, retry-stable and fails c
     title:i === 0 ? "Injected ` title [link](https://invalid.example)" : finding.title,
     trigger:"A".repeat(500)}));
   const comments = new Map<string,{id:string;body:string}>();
-  let loseReceipt = true, moved = false, evaluations = 0;
+  let loseReceipt = true, evaluations = 0;
   const github = {
     async authorize() {return true;},
-    async refs() {return moved ? {...refs, head:"c".repeat(40)} : refs;},
+    async refs() {return refs;},
     async writeSlot(_r:typeof request, slot:"summary"|"findings"|"answer", body:string, known?:string, canCreate = true,
       _signal?:AbortSignal, reserve?:() => Promise<void>) {
       const existing = comments.get(slot);
@@ -80,4 +80,17 @@ test("protected overflow is durable before publication, retry-stable and fails c
   assert.doesNotMatch(comments.get("findings")!.body,/owner\/reports|synthetic-value/);
   assert.match(comments.get("summary")!.body,/HOLD \| 0\/10/);
   assert.equal((await pool.query("SELECT count(*)::int AS count FROM perry_protected_reports")).rows[0].count,1);
+
+  const stale = {...request, number:3, commentId:"12"};
+  let observations = 0;
+  const movedGateway = {...safeGateway, async refs() {
+    observations++;
+    return observations >= 3 ? {...refs,head:"c".repeat(40)} : refs;
+  }};
+  await store.accept("third",stale);
+  await store.workOne((r,job) => processMention(r,job,movedGateway,async () => ({assessment,summary:"",findings:""})),stale);
+  assert.doesNotMatch(comments.get("findings")!.body,/owner\/reports/);
+  assert.match(comments.get("findings")!.body,/pull request changed/);
+  assert.match(comments.get("summary")!.body,/HOLD \| 0\/10/);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM perry_protected_reports")).rows[0].count,2);
 });
