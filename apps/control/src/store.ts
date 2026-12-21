@@ -37,6 +37,7 @@ const ddl = `
     available_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (scope, comment_id)
   );
+  ALTER TABLE perry_mentions ADD COLUMN IF NOT EXISTS completed_at timestamptz;
   CREATE INDEX IF NOT EXISTS perry_queue_heads ON perry_mentions (scope, id) WHERE state <> 'done';
   CREATE TABLE IF NOT EXISTS perry_slots (
     scope text NOT NULL,
@@ -166,7 +167,7 @@ export class Store {
 
   async retryFailed(installationId: string, repoId: string, number: number, commentId: string): Promise<boolean> {
     const row = await this.pool.query(`
-      UPDATE perry_mentions SET state = 'pending', available_at = now(), attempts = 0
+      UPDATE perry_mentions SET state = 'pending', completed_at = NULL, available_at = now(), attempts = 0
       WHERE scope = $1 AND comment_id = $2 AND state = 'failed'
     `, [JSON.stringify([installationId, repoId, number]), commentId]);
     return row.rowCount === 1;
@@ -246,13 +247,13 @@ export class Store {
                 if (refs && row.request.kind === "review") {
                   const {readiness = null, ...reviewed} = refs;
                   await client.query(`
-                    WITH finished AS (UPDATE perry_mentions SET state = 'done' WHERE id = $1 RETURNING id, scope)
+                    WITH finished AS (UPDATE perry_mentions SET state = 'done', completed_at = clock_timestamp() WHERE id = $1 RETURNING id, scope)
                     INSERT INTO perry_review_watches(scope, mention_id, reviewed, readiness, due_at)
                     SELECT scope, id, $2::jsonb, $3::jsonb, now() + interval '5 minutes' FROM finished
                     ON CONFLICT (scope) DO UPDATE SET mention_id = EXCLUDED.mention_id, reviewed = EXCLUDED.reviewed,
                       observed = NULL, pending_readiness = NULL, readiness = EXCLUDED.readiness, due_at = EXCLUDED.due_at, failures = 0
                   `, [id, JSON.stringify(reviewed), JSON.stringify(readiness)]);
-                } else await client.query("UPDATE perry_mentions SET state = 'done' WHERE id = $1", [id]);
+                } else await client.query("UPDATE perry_mentions SET state = 'done', completed_at = clock_timestamp() WHERE id = $1", [id]);
                 return true;
               } catch (error) {
                 if (signal.aborted) throw error;
