@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { LifecycleStore, withRepositoryAccess } from "./lifecycle-store.ts";
 
 export interface RunnerScope {installationId: string; repoId: string}
@@ -41,13 +41,19 @@ export class PairingStore {
 
   // The caller must authorize the operator before issuing enrollment access.
   async issue(scope: RunnerScope): Promise<{code: string; expiresAt: Date}> {
+    scopeValues(scope);
+    return withRepositoryAccess(this.pool, scope, client => this.issueWithClient(client, scope));
+  }
+
+  // The caller owns the repository lifecycle transaction and authorization fence.
+  async issueWithClient(client: PoolClient, scope: RunnerScope): Promise<{code: string; expiresAt: Date}> {
     const values = scopeValues(scope);
     const code = randomBytes(32).toString("base64url");
-    const row = await withRepositoryAccess(this.pool, scope, client => client.query<{expires_at: Date}>(`
+    const row = await client.query<{expires_at: Date}>(`
       INSERT INTO perry_pairing_codes (installation_id, repo_id, code_digest, expires_at)
       VALUES ($1, $2, $3, clock_timestamp() + interval '10 minutes')
       RETURNING expires_at
-    `, [...values, digest(code)]));
+    `, [...values, digest(code)]);
     return {code, expiresAt: row.rows[0]!.expires_at};
   }
 
@@ -83,9 +89,15 @@ export class PairingStore {
   }
 
   async revoke(scope: RunnerScope, id: string): Promise<boolean> {
+    scopeValues(scope);
+    return withRepositoryAccess(this.pool, scope, client => this.revokeWithClient(client, scope, id));
+  }
+
+  // The caller owns the repository lifecycle transaction and authorization fence.
+  async revokeWithClient(client: PoolClient, scope: RunnerScope, id: string): Promise<boolean> {
     const values = scopeValues(scope);
     if (!runnerId.test(id)) return false;
-    const row = await this.pool.query(`
+    const row = await client.query(`
       UPDATE perry_runners SET revoked_at = clock_timestamp()
       WHERE installation_id = $1 AND repo_id = $2 AND id = $3::uuid AND revoked_at IS NULL
     `, [...values, id]);

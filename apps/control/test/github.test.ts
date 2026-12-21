@@ -98,6 +98,25 @@ test("source tokens accept only the selected repo and read-only contents grant",
   }
 });
 
+test("owner access token is restricted to one repository and metadata read", async () => {
+  const scope = {installationId:"5",repoId:"17"};
+  const valid = gateway(async (req, url) => {
+    if (!url.pathname.includes("access_tokens")) return;
+    assert.deepEqual(await req.json(), {repository_ids:[17],permissions:{metadata:"read"}});
+    return token({metadata:"read"});
+  });
+  assert.equal(await valid.client.ownerAccessToken(scope), "installation-fixture");
+  for (const response of [token({}), token({metadata:"write"}), token({metadata:"read",contents:"read"}),
+    token({metadata:"read"},[{id:31}]), token({metadata:"read"},[{id:17},{id:31}])]) {
+    await assert.rejects(gateway(() => response).client.ownerAccessToken(scope), /^Error: Owner installation access is unavailable\.$/);
+  }
+  const aborted = AbortSignal.abort();
+  const cancelled = gateway();
+  await assert.rejects(cancelled.client.ownerAccessToken(scope,aborted), /Owner installation access is unavailable/);
+  assert.equal(cancelled.calls.length,0);
+  await assert.rejects(gateway().client.ownerAccessToken({installationId:"5",repoId:"017"}), /Owner installation access is unavailable/);
+});
+
 test("readiness requires the installed repository and respects a cancelled lease", async () => {
   const signal = new AbortController().signal;
   const denied = gateway((_req, url) => url.pathname === "/installation/repositories"

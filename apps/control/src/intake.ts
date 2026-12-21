@@ -72,7 +72,8 @@ function mention(payload: unknown): MentionRequest | undefined {
     commentId: id(comment.id), sender: sender.login, senderId, ...command, isPR };
 }
 
-export function webhookHandler(secret: string, accept: (id: string, request: MentionRequest) => Promise<void>) {
+export function webhookHandler(secret: string, accept: (id: string, request: MentionRequest) => Promise<void>,
+  onRevocation?: (delivery: string, userId: string) => Promise<void>) {
   if (!secret) throw new Error("Configure a webhook signing secret.");
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     function finish(status: number) {
@@ -102,9 +103,22 @@ export function webhookHandler(secret: string, accept: (id: string, request: Men
     const raw = Buffer.concat(chunks, size);
     const expected = createHmac("sha256", secret).update(raw).digest();
     if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) return finish(401);
-    if (req.headers["x-github-event"] !== "issue_comment") return finish(204);
+    const event = req.headers["x-github-event"];
+    if (event !== "issue_comment" && (event !== "github_app_authorization" || !onRevocation)) return finish(204);
     const delivery = req.headers["x-github-delivery"];
     if (typeof delivery !== "string" || !guid.test(delivery)) return finish(400);
+    if (event === "github_app_authorization") {
+      let userId: string;
+      try {
+        const payload = object(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(raw)));
+        if (payload.action !== "revoked") return finish(400);
+        const sender = object(payload.sender);
+        if (sender.type !== "User" || typeof sender.id !== "number" || !Number.isSafeInteger(sender.id) || sender.id < 1) return finish(400);
+        userId = String(sender.id);
+      } catch {return finish(400);}
+      try {await onRevocation!(delivery, userId);} catch {return finish(503);}
+      return finish(202);
+    }
     let request: MentionRequest | undefined;
     try {
       request = mention(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(raw)));

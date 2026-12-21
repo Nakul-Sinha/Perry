@@ -1,6 +1,6 @@
 # GitHub control pilot
 
-The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Setup pages, protected full reports and complete merge-prerequisite evaluation remain in the execution plan.
+The control service is an operator-configured pilot for one GitHub App installation and one repository. It connects signed general-conversation mentions to the local or paired review and question runner. Optional owner sign-in and pairing are described below. Protected full reports and complete merge-prerequisite evaluation remain in the execution plan.
 
 Reviews persist an immutable [structured assessment](assessment-contract.md). Scores and comments are derived from validated evidence and current GitHub facts, never recovered by parsing old Markdown. Text-only historical results keep their findings with provisional 0/10 readiness until a new review runs. Comment overflow preserves the complete assessment in storage and marks publication incomplete. Protected report access remains pending. Deploy matching control and runner versions; claim protocol 3 rejects older runners before assigning work.
 
@@ -36,7 +36,26 @@ Subscribe the development App to issue comments. This pilot polls CI and review 
 
 ## Configuration
 
-Supply configuration through the trusted process environment. Keep actual access values, private key files, database connection details, and signing values out of Git, PR comments, logs, and public issues. The service does not automatically load a `.env` file or provide a setup UI.
+Supply configuration through the trusted process environment. Keep actual access values, private key files, database connection details, and signing values out of Git, PR comments, logs, and public issues. The service does not automatically load a `.env` file.
+
+### Optional owner setup
+
+Owner setup is an opt-in pilot for the configured App, installation and repository. Register the exact callback `https://YOUR_ORIGIN/owner/callback` on the App, enable expiring user access tokens, and forward `/owner/` through the same trusted HTTPS termination as the webhook. The control service itself remains bound to loopback. Configure all six settings together:
+
+| Name | Purpose |
+|---|---|
+| `PERRY_OWNER_ORIGIN` | Canonical public HTTPS origin without a trailing slash or path. |
+| `PERRY_OWNER_CLIENT_ID` | GitHub App client ID. |
+| `PERRY_OWNER_CLIENT_SECRET` | Runtime-resolved OAuth client secret. |
+| `PERRY_OWNER_KEY_ID` | Identifier for the active session encryption key. |
+| `PERRY_OWNER_KEY` | Runtime-resolved 32-byte session key encoded as unpadded base64url. |
+| `PERRY_OWNER_IDS` | Comma-separated stable GitHub user IDs designated by the operator. |
+
+Resolve sensitive values at runtime using the operator's approved secret mechanism. If using AWS Secrets Manager, pass references through `asm-exec` so values are resolved in the service process. Never place actual values in repository files. The current configuration supports one active encryption key; changing it invalidates existing sessions. Back up and rotate it through an operator-controlled process.
+
+Visit `/owner/login` at the configured origin. After GitHub authorization, `/owner/setup` verifies current App and user access. A designated user with repository admin access can issue a short-lived runner pairing code. Sessions expire after at most eight hours or 30 minutes of inactivity; sign in again after expiry. The pairing code appears only on the no-store setup response. Protected report pages, runner management and automatic installation cleanup remain future work.
+
+Signed App authorization revocations invalidate that user's sessions. GitHub signs the webhook body, while delivery and event headers are not authenticated by that signature. Delivery IDs provide retry deduplication, not proof of freshness; replay of a captured valid revocation can cause another session invalidation. Use a dedicated App webhook secret and treat delivery access accordingly. Live private-App and TLS acceptance remain in [#6](https://github.com/Nakul-Sinha/Perry/issues/6) and [#21](https://github.com/Nakul-Sinha/Perry/issues/21).
 
 | Name | Purpose |
 |---|---|

@@ -16,6 +16,12 @@ import { awaitRemote, remoteHandler } from "./remote.ts";
 import { UsageStore } from "./usage-store.ts";
 import { assessmentAdmission, dailyAssessmentLimit } from "./assessment-budget.ts";
 import { LifecycleError, LifecycleStore, type ServiceLease } from "./lifecycle-store.ts";
+import { createHash } from "node:crypto";
+import { ownerConfig } from "./owner-config.ts";
+import { OwnerStore } from "./owner-store.ts";
+import { OwnerGitHub } from "./owner-github.ts";
+import { checkOwnerAccess } from "./owner-access.ts";
+import { ownerHttp } from "./owner-http.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -106,6 +112,7 @@ async function main() {
   }
   const cache = execution === "local" ? resolve(required("PERRY_CACHE_DIR")) : "";
   const signingSecret = required("PERRY_WEBHOOK_SECRET");
+  const ownerSettings = ownerConfig(process.env);
   const check = approvedCheck(process.env.PERRY_TEST_PATH, process.env.PERRY_TEST_MODULE, process.env.PERRY_TEST_SOURCES?.split(","));
   const port = Number(process.env.PERRY_PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PERRY_PORT.");
@@ -133,6 +140,21 @@ async function main() {
     if (limit !== undefined) await usage.init();
     const pairs = new PairingStore(pool);
     await pairs.init();
+    const ownerScope = {appId: required("PERRY_APP_ID"), ...scope};
+    const owners = ownerSettings ? new OwnerStore(pool, ownerSettings.vault) : undefined;
+    await owners?.init();
+    const ownerRoutes = owners && ownerSettings ? ownerHttp({scope: ownerScope, origin: ownerSettings.origin,
+      callbackUrl: ownerSettings.origin + "/owner/callback", store: owners, pairs,
+      github: new OwnerGitHub({clientId: ownerSettings.clientId, callbackUrl: ownerSettings.origin + "/owner/callback",
+        clientSecret: ownerSettings.clientSecret}),
+      currentAccess: async ({userId, userToken}) => {
+        try {
+          const installationToken = await github.ownerAccessToken(scope, shutdown.signal);
+          return checkOwnerAccess({...ownerScope, expectedUserId: userId, designatedOwnerIds: ownerSettings.ownerIds,
+            userToken, installationToken});
+        } catch {return {access: "unavailable"};}
+      },
+    }) : undefined;
     const runners = runnerHandler(pairs, scope);
     const remote = new RemoteStore(pool);
     await remote.init();
@@ -141,7 +163,9 @@ async function main() {
     const jobs = remoteHandler(pairs,remote,github,scope,shutdown.signal);
     const intake = webhookHandler(signingSecret, async (delivery, request) => {
       if (request.installationId === installation && request.repoId === repository) await store.accept(delivery, request);
-    });
+    }, owners ? async (delivery, userId) => {
+      await owners.revokeUser(ownerScope.appId, userId, createHash("sha256").update(delivery).digest("hex"));
+    } : undefined);
     const server = createServer((req, res) => {
       if (shutdown.signal.aborted) { res.writeHead(503).end(); return; }
       if (req.method === "GET" && req.url === "/health/live") { res.writeHead(200).end("ok"); return; }
@@ -152,7 +176,8 @@ async function main() {
         );
         return;
       }
-      const handler = req.url?.startsWith("/runners/jobs/") ? jobs : req.url?.startsWith("/runners/") ? runners : intake;
+      const handler = req.url?.startsWith("/owner/") && ownerRoutes ? ownerRoutes
+        : req.url?.startsWith("/runners/jobs/") ? jobs : req.url?.startsWith("/runners/") ? runners : intake;
       const task = handler(req, res).catch(() => { if (!res.headersSent) res.writeHead(503, {"Cache-Control": "no-store"}); res.end(); })
         .finally(() => { pending.delete(task); });
       pending.add(task);
@@ -174,9 +199,15 @@ async function main() {
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     const maintenance = async () => {
+      let ownerCleanupDue = 0;
       while (!stopping) {
         try { await store.pollOne(scope, watch => checkReview({...watch, signal: AbortSignal.any([watch.signal, shutdown.signal])}, github)); }
         catch { if (!stopping) console.error("Review freshness checking will retry."); }
+        if (owners && Date.now() >= ownerCleanupDue && !stopping) {
+          ownerCleanupDue = Date.now() + 5 * 60_000;
+          try { await owners.cleanup(); }
+          catch { if (!stopping) console.error("Expired owner session cleanup will retry."); }
+        }
         await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
       }
     };

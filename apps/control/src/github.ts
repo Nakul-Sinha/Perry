@@ -96,6 +96,23 @@ export class GitHubGateway {
     }
   }
 
+  async ownerAccessToken(scope: {installationId: string; repoId: string}, signal?: AbortSignal): Promise<string> {
+    try {
+      signal?.throwIfAborted();
+      const scoped = await this.authSignal.run(signal, () => this.auth({
+        type: "installation", installationId: numericId(scope.installationId), repositoryIds: [numericId(scope.repoId)],
+        permissions: {metadata: "read"}, refresh: true,
+      }));
+      signal?.throwIfAborted();
+      if (scoped.permissions?.metadata !== "read" || Object.keys(scoped.permissions).length !== 1
+        || scoped.repositoryIds?.length !== 1 || String(scoped.repositoryIds[0]) !== scope.repoId
+        || typeof scoped.token !== "string" || !/^[\x21-\x7e]{1,4096}$/.test(scoped.token)) throw new Error();
+      return scoped.token;
+    } catch {
+      throw new Error("Owner installation access is unavailable.");
+    }
+  }
+
   private async granted(r: MentionRequest, api: Octokit, signal?: AbortSignal) {
     const request = signal ? { signal } : {};
     const { data: grants } = await api.rest.apps.listReposAccessibleToInstallation({ per_page: 2, request });
