@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Pool } from "pg";
 import { repositoryScope } from "../src/lifecycle-store.ts";
+import { PairingStore } from "../src/pairing-store.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
 const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -58,6 +59,15 @@ test("operators disconnect a stopped service and startup stays fenced until expl
     PERRY_APP_ID: "1", PERRY_BOT_ID: "2", PERRY_APP_KEY_FILE: app};
   await assert.rejects(run(process.execPath, [entry], {env: serviceEnv, windowsHide: true}), failure("repository is disconnected"));
   assert.match((await command("--connect")).stdout, /Connected the repository/);
+  const fixturePool = new Pool({connectionString: url.href});
+  try {
+    const pairs = new PairingStore(fixturePool);
+    await pairs.init();
+    await pairs.issue(scope);
+  } finally { await fixturePool.end(); }
+  await admin.query(`INSERT INTO ${schema}.perry_pairing_codes (code_digest, installation_id, repo_id, expires_at)
+    VALUES ('expired-selected', $1, $2, clock_timestamp() - interval '1 minute'),
+      ('expired-neighbor', $1, '7003', clock_timestamp() - interval '1 minute')`, [scope.installationId, scope.repoId]);
 
   async function start() {
     const selected = await port();
@@ -72,6 +82,16 @@ test("operators disconnect a stopped service and startup stays fenced until expl
     return {child, closed, selected, stderr: () => stderr};
   }
   const first = await start();
+  let selectedExpired = 1;
+  for (let attempt = 0; attempt < 100 && selectedExpired; attempt++) {
+    const rows = await admin.query(`SELECT count(*)::int AS count FROM ${schema}.perry_pairing_codes WHERE code_digest='expired-selected'`);
+    selectedExpired = rows.rows[0].count;
+    if (selectedExpired) await sleep(50);
+  }
+  assert.equal(selectedExpired, 0);
+  const remaining = await admin.query(`SELECT code_digest FROM ${schema}.perry_pairing_codes ORDER BY code_digest`);
+  assert.equal(remaining.rowCount, 2);
+  assert.ok(remaining.rows.some(row => row.code_digest === "expired-neighbor"));
   await assert.rejects(command("--disconnect"), failure("Stop all control processes"));
   let leasePid: number | undefined;
   for (let attempt = 0; attempt < 50 && !leasePid; attempt++) {
