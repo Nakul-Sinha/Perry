@@ -3,7 +3,7 @@ import type { Octokit } from "@octokit/rest";
 import type { MentionRequest } from "./intake.ts";
 import type { Refs } from "./worker.ts";
 import type { CodeAssessment } from "@perry/review";
-import { legacySummary, renderReview } from "./review-result.ts";
+import { COMMENT_CONTENT_BYTES, legacySummary, renderReview } from "./review-result.ts";
 
 export interface ReadinessObservation {
   base: string;
@@ -46,7 +46,7 @@ export function reviseReadiness(assessment: CodeAssessment | null, facts: Readin
   const observed = `GitHub observed ${facts.observedAt}: required checks ${facts.checks.replace("_", " ")}${checkRef}; mergeability ${facts.mergeability}; prerequisites ${facts.prerequisites}; freshness ${facts.freshness}.`;
   const limitations = facts.limitations.join(" ");
   rendered = rendered.trimEnd() + "\n\n" + observed + (limitations ? "\n\n" + limitations : "");
-  if (Buffer.byteLength(rendered) > 58_000) {
+  if (Buffer.byteLength(rendered) > COMMENT_CONTENT_BYTES) {
     rendered = "## Perry review\n\n**HOLD | 0/10 merge readiness (provisional)**\n\nThe readiness summary exceeds the comment budget. Publication is incomplete.";
   }
   return {facts, summary: rendered, sourceVersion: assessment ? "1.0" : "legacy"};
