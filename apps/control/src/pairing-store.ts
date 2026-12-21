@@ -29,6 +29,8 @@ export class PairingStore {
         repo_id text NOT NULL,
         expires_at timestamptz NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS perry_pairing_expiry
+        ON perry_pairing_codes (installation_id, repo_id, expires_at, code_digest);
       CREATE TABLE IF NOT EXISTS perry_runners (
         id uuid PRIMARY KEY,
         installation_id text NOT NULL,
@@ -76,6 +78,19 @@ export class PairingStore {
       RETURNING id
     `, [...values, digest(code), id, digest(token)]);
     return row.rowCount === 1 ? {runnerId: row.rows[0]!.id, token} : null;
+  }
+
+  async cleanupExpired(scope: RunnerScope, limit = 100): Promise<number> {
+    const values = scopeValues(scope);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid pairing cleanup limit.");
+    const result = await withRepositoryAccess(this.pool, scope, client => client.query(`
+      DELETE FROM perry_pairing_codes WHERE code_digest IN (
+        SELECT code_digest FROM perry_pairing_codes
+        WHERE installation_id = $1 AND repo_id = $2 AND expires_at <= statement_timestamp()
+        ORDER BY expires_at, code_digest LIMIT $3 FOR UPDATE SKIP LOCKED
+      )
+    `, [...values, limit]));
+    return result.rowCount ?? 0;
   }
 
   async identify(scope: RunnerScope, token: string): Promise<string | null> {

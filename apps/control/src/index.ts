@@ -203,6 +203,7 @@ async function main() {
     process.once("SIGINT", stop);
     const maintenance = async () => {
       let ownerCleanupDue = 0;
+      let pairingCleanupDue = 0;
       while (!stopping) {
         try { await store.pollOne(scope, watch => checkReview({...watch, signal: AbortSignal.any([watch.signal, shutdown.signal])}, github)); }
         catch { if (!stopping) console.error("Review freshness checking will retry."); }
@@ -210,6 +211,11 @@ async function main() {
           ownerCleanupDue = Date.now() + 5 * 60_000;
           try { await owners.cleanup(); }
           catch { if (!stopping) console.error("Expired owner session cleanup will retry."); }
+        }
+        if (Date.now() >= pairingCleanupDue && !stopping) {
+          pairingCleanupDue = Date.now() + 5 * 60_000;
+          try { await pairs.cleanupExpired(scope); }
+          catch { if (!stopping) console.error("Expired pairing code cleanup will retry."); }
         }
         await sleep(5000, undefined, {signal:shutdown.signal}).catch(() => {});
       }
