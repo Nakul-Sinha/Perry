@@ -8,7 +8,8 @@ import {LifecycleStore, withRepositoryAccess} from "../src/lifecycle-store.ts";
 import {assessmentFixture} from "./support/assessment.ts";
 
 const connectionString = process.env.PERRY_TEST_DATABASE_URL;
-const scope = {appId:"1",installationId:"2",repoId:"3"};
+// Advisory locks span schemas, so this suite needs its own repository scope.
+const scope = {appId:"1",installationId:"9473182340193",repoId:"3"};
 const otherScope = {...scope,repoId:"9"};
 const refs = {base:"a".repeat(40),head:"b".repeat(40)};
 
