@@ -215,7 +215,12 @@ test("PostgreSQL scoped remote assessment leases", {skip: !connectionString}, as
       {assessment: {...review.assessment, schemaVersion: "invalid"}},
       {assessment: {...review.assessment, snapshot: {...review.assessment.snapshot, head: "9".repeat(40)}}},
       {assessment: {...review.assessment, coverage: []}}]) assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, value), false);
-    assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, review), true);
+    const measured = {...review, assessment: {...review.assessment, provenance: {...review.assessment.provenance,
+      backend: "openai" as const, requestedModel: "fixture", actualModel: "fixture-2026-01-01",
+      usage: {status: "partial" as const, inputTokens: 10, outputTokens: null}}}};
+    assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, measured), true);
+    assert.deepEqual((await store.result(reviewId) as typeof review).assessment.provenance, measured.assessment.provenance);
+    assert.equal(await store.complete(scope, runner, reviewId, second.leaseToken, measured), true);
   });
 
   await t.test("cancellation fences pending and already leased attempts and survives replay", async () => {
