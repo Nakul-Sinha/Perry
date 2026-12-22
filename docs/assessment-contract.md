@@ -33,6 +33,8 @@ For OpenAI review calls, reported input and output token counts are aggregated a
 
 Anthropic review calls use the same per-review accounting. Input totals include the reported uncached, cache-creation and cache-read components; if any component is absent or invalid, input for that call is unknown. Cache categories have different pricing, so token totals do not establish a monetary cost. The [Messages API](https://platform.claude.com/docs/en/api/cli/messages/create) describes these usage fields. Provider aliases outside the requested identifier or a matching dated revision remain unknown.
 
+OpenCode review calls use the same per-review accounting. Input totals include uncached input, cache reads and both reported cache-write periods only when every component is valid. Output includes reasoning tokens and is not added to them again. Missing components remain unknown, and reported token counts do not establish an actual billed cost. See the [OpenCode inference usage documentation](https://opencode.ai/docs/console/api/inference/).
+
 ## Readiness and legacy results
 
 GitHub readiness remains separate mutable data. A same-commit CI change can recompute readiness and render the immutable assessment without repeating inference. Unknown prerequisites prevent MERGE. Partial coverage caps the score at 4, material findings remain blockers, and failed, canceled, stale or unassessed reviews stay provisional `HOLD | 0/10`. Unassessed pinned source may still show factual technical changes; stale and failed summaries suppress those changes.

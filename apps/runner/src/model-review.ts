@@ -188,12 +188,11 @@ export function selectModel(options: Partial<Record<typeof providers[number]["fl
       return (role, payload) => native.complete(prompts[role], payload);
     }
     if (provider.flag === "anthropic-model") return anthropicBackend(id, undefined, signal, usage);
-    const send = provider.flag === "openai-model" ? openaiMessage : opencodeMessage;
     return async (role, payload) => {
       const key = provider.key && process.env[provider.key];
       if (!key) throw new MissingModelAccess(provider.label + " API access is unavailable. Supply " + provider.key + " to the local Perry process.");
       if (provider.flag === "openai-model") return openaiMessage(id, prompts[role], payload, key, signal, usage?.begin());
-      return send(id, prompts[role], payload, key, signal);
+      return opencodeMessage(id, prompts[role], payload, key, signal, usage?.begin());
     };
   };
   return {model, label: provider.label, connect, preflight: native?.preflight, metadata: native?.metadata};
