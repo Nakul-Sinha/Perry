@@ -149,7 +149,7 @@ export class GitHubGateway {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
       const api = await this.client(r, deadline);
       if (!await this.granted(r, api, deadline)) return unavailableReadiness(expected);
-      return await collectReadiness(api, r, expected, deadline);
+      return await collectReadiness(api, r, expected, deadline, api);
     } catch {
       signal.throwIfAborted();
       return unavailableReadiness(expected);

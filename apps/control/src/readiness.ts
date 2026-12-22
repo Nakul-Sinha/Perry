@@ -77,7 +77,7 @@ type Pull = {
   isDraft: boolean; mergeable: string; mergeStateStatus: string; reviewDecision: string | null; isMergeQueueEnabled: boolean;
   potentialMergeCommit: null | {oid: string; parents: {nodes: {oid: string}[]}};
 };
-type Required = {context: string; integration_id?: number | null};
+type Required = {context: string; integration_id?: number | null; sourceUnknown?: boolean};
 type Check = {
   __typename: "CheckRun" | "StatusContext"; id: string; isRequired: boolean;
   name?: string; context?: string; status?: string; conclusion?: string | null; state?: string;
@@ -107,6 +107,32 @@ async function requiredRules(api: Octokit, r: MentionRequest, branch: string, si
     if (!response.headers.link?.includes('rel="next"')) return expected;
   }
   throw new Error();
+}
+
+// Classic protection is optional: the App may not have Administration read.
+// A failed or ambiguous response is never evidence that protection is absent.
+async function classicChecks(api: Octokit, r: MentionRequest, branch: string, signal: AbortSignal): Promise<Required[]> {
+  const response = await api.request("GET /repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks", {
+    owner: r.owner, repo: r.repo, branch, request: {signal},
+  });
+  const data = response.data;
+  // The documented legacy response may list only context names. These can
+  // establish missing contexts, but cannot identify the required App.
+  if (data && data.checks === undefined && Array.isArray(data.contexts)) {
+    if (data.contexts.length > 400 || data.contexts.some(name => typeof name !== "string" || !name || name.length > 255)) throw new Error();
+    return data.contexts.map(context => ({context, sourceUnknown: true}));
+  }
+  if (!data || !Array.isArray(data.checks) || data.checks.length > 400
+    || data.checks.some(entry => typeof entry?.context !== "string" || !entry.context || entry.context.length > 255
+      || !(entry.app_id === null || Number.isSafeInteger(entry.app_id) && (entry.app_id === -1 || entry.app_id > 0)))) throw new Error();
+  if (data.contexts !== undefined) {
+    if (!Array.isArray(data.contexts) || data.contexts.length > 400
+      || data.contexts.some(name => typeof name !== "string" || !name || name.length > 255)) throw new Error();
+    const names = new Set(data.checks.map(entry => entry.context));
+    const contexts = new Set(data.contexts);
+    if (names.size !== contexts.size || [...names].some(name => !contexts.has(name))) throw new Error();
+  }
+  return data.checks.map(entry => ({context: entry.context, integration_id: entry.app_id}));
 }
 
 async function readChecks(api: Octokit, r: MentionRequest, pr: string, oid: string, signal: AbortSignal) {
@@ -155,12 +181,21 @@ function classify(checks: Check[], expected: Required[] | null, evidence: string
     const sameName = expected?.filter(rule => rule.context === name) ?? [];
     const matches = sameName.filter(rule => !run || !rule.integration_id || rule.integration_id < 0 || rule.integration_id === appId);
     for (const match of matches) missing.delete(match);
-    if (!check.isRequired || (run && sameName.length && !matches.length)) continue;
+    // A matching explicit policy can establish negative evidence even when
+    // GraphQL disagrees, but legacy statuses cannot establish an App source.
+    const knownRules = sameName.filter(rule => !rule.sourceUnknown);
+    const knownMatches = matches.filter(rule => !rule.sourceUnknown);
+    const explicitlyRequired = knownMatches.some(rule => run || !rule.integration_id || rule.integration_id < 0);
+    if ((!check.isRequired && !explicitlyRequired) || (run && knownRules.length && !knownMatches.length)) continue;
     const state = run ? (check.status === "COMPLETED" ? check.conclusion : check.status) : check.state;
     const key = JSON.stringify([name, check.__typename, appId]);
-    const entries = groups.get(key) ?? [];
+    // An any-App rule does not establish which same-named source is current.
+    // Keep those sources together so an old failure cannot become decisive.
+    const anySource = !sameName.length || sameName.some(rule => rule.sourceUnknown || !rule.integration_id || rule.integration_id < 0);
+    const groupKey = anySource ? JSON.stringify([name]) : key;
+    const entries = groups.get(groupKey) ?? [];
     entries.push(state ?? "UNKNOWN");
-    groups.set(key, entries);
+    groups.set(groupKey, entries);
     evidence.push(JSON.stringify([key, state]));
   }
   const results = [...groups.values()];
@@ -174,7 +209,7 @@ function classify(checks: Check[], expected: Required[] | null, evidence: string
   return "unknown";
 }
 
-export async function collectReadiness(api: Octokit, r: MentionRequest, refs: Refs, signal: AbortSignal): Promise<ReadinessObservation> {
+export async function collectReadiness(api: Octokit, r: MentionRequest, refs: Refs, signal: AbortSignal, classicApi?: Octokit): Promise<ReadinessObservation> {
   const readPull = async () => {
     const data = await api.graphql<RepoResult<{pullRequest: Pull | null}>>(prQuery, {
       owner: r.owner, repo: r.repo, number: r.number, request: {signal},
@@ -199,6 +234,15 @@ export async function collectReadiness(api: Octokit, r: MentionRequest, refs: Re
   const rules = await requiredRules(api, r, pr.baseRefName, signal).catch(() => null);
   if (rules === null) facts.limitations.push("The active branch rulesets could not be read completely.");
   else for (const item of rules) evidence.push(JSON.stringify(["required", item.context, item.integration_id ?? null]));
+  let classic: Required[] | null = null;
+  if (classicApi) {
+    classic = await classicChecks(classicApi, r, pr.baseRefName, signal).catch(() => null);
+    if (classic === null) facts.limitations.push("Classic required checks could not be read completely.");
+    else {
+      if (classic.some(item => item.sourceUnknown)) facts.limitations.push("The source of classic required checks could not be verified.");
+      for (const item of classic) evidence.push(JSON.stringify(["classic", item.context, item.integration_id ?? null, item.sourceUnknown ?? false]));
+    }
+  }
   try {
     const merge = pr.potentialMergeCommit;
     if (!merge || !sha.test(merge.oid) || merge.parents.nodes.length !== 2 || merge.parents.nodes[0]?.oid !== refs.base
@@ -218,7 +262,7 @@ export async function collectReadiness(api: Octokit, r: MentionRequest, refs: Re
       checks = await verifiedChecks(oid);
       if ((await verifiedChecks(merge.oid)).length) throw new Error();
     }
-    facts.checks = classify(checks, rules, evidence, facts.limitations);
+    facts.checks = classify(checks, rules === null && classic === null ? null : [...(rules ?? []), ...(classic ?? [])], evidence, facts.limitations);
     facts.checkSha = oid;
   } catch {
     facts.limitations.push(incompleteChecks);
