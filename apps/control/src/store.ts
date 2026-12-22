@@ -45,7 +45,15 @@ const ddl = `
     UNIQUE (scope, comment_id)
   );
   ALTER TABLE perry_mentions ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+  ALTER TABLE perry_mentions ADD COLUMN IF NOT EXISTS retention_observed_at timestamptz;
   CREATE INDEX IF NOT EXISTS perry_queue_heads ON perry_mentions (scope, id) WHERE state <> 'done';
+  CREATE TABLE IF NOT EXISTS perry_retention_cursors (
+    installation_id text NOT NULL,
+    repo_id text NOT NULL,
+    last_id bigint NOT NULL DEFAULT 0,
+    high_id bigint,
+    PRIMARY KEY (installation_id, repo_id)
+  );
   CREATE TABLE IF NOT EXISTS perry_slots (
     scope text NOT NULL,
     name text NOT NULL,
@@ -178,7 +186,7 @@ export class Store {
 
   async retryFailed(installationId: string, repoId: string, number: number, commentId: string): Promise<boolean> {
     const row = await this.pool.query(`
-      UPDATE perry_mentions SET state = 'pending', completed_at = NULL, available_at = now(), attempts = 0
+      UPDATE perry_mentions SET state = 'pending', completed_at = NULL, retention_observed_at = NULL, available_at = now(), attempts = 0
       WHERE scope = $1 AND comment_id = $2 AND state = 'failed'
     `, [JSON.stringify([installationId, repoId, number]), commentId]);
     return row.rowCount === 1;
@@ -240,7 +248,7 @@ export class Store {
             // Recheck state inside the session lock. The candidate could have
             // completed between discovery and lock acquisition.
             const claimed = await client.query<{request:MentionRequest; attempts:number}>(`
-              UPDATE perry_mentions SET attempts = attempts + 1
+              UPDATE perry_mentions SET attempts = attempts + 1, retention_observed_at = NULL
               WHERE id = $1 AND state = 'pending' AND available_at <= now()
                 AND (request->>'kind' <> 'review' OR NOT EXISTS (
                   SELECT 1 FROM perry_review_watches w WHERE w.scope = perry_mentions.scope AND (w.observed IS NOT NULL OR w.pending_readiness IS NOT NULL)

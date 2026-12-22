@@ -52,12 +52,14 @@ test("completion times survive upgrades, retries and watched reviews", {skip:!da
   }
   row = (await pool.query("SELECT state,completed_at FROM perry_mentions WHERE comment_id='4'")).rows[0];
   assert.equal(row.state,"failed"); assert.equal(row.completed_at,null);
-  await pool.query("UPDATE perry_mentions SET completed_at=clock_timestamp() WHERE comment_id='4'");
+  await pool.query("UPDATE perry_mentions SET completed_at=clock_timestamp(),retention_observed_at=clock_timestamp() WHERE comment_id='4'");
   assert.equal(await store.retryFailed(repo.installationId,repo.repoId,1,"4"),true);
-  row = (await pool.query("SELECT state,completed_at FROM perry_mentions WHERE comment_id='4'")).rows[0];
-  assert.equal(row.state,"pending"); assert.equal(row.completed_at,null);
+  row = (await pool.query("SELECT state,completed_at,retention_observed_at FROM perry_mentions WHERE comment_id='4'")).rows[0];
+  assert.equal(row.state,"pending"); assert.equal(row.completed_at,null); assert.equal(row.retention_observed_at,null);
+  await pool.query("UPDATE perry_mentions SET retention_observed_at=clock_timestamp() WHERE comment_id='4'");
   assert.equal(await store.workOne(async () => {},repo),true);
-  assert.ok((await pool.query("SELECT completed_at FROM perry_mentions WHERE comment_id='4'")).rows[0].completed_at instanceof Date);
+  row = (await pool.query("SELECT completed_at,retention_observed_at FROM perry_mentions WHERE comment_id='4'")).rows[0];
+  assert.ok(row.completed_at instanceof Date); assert.equal(row.retention_observed_at,null);
 
   await store.accept("rollback",request("5","review"));
   await pool.query(`CREATE FUNCTION reject_watch() RETURNS trigger LANGUAGE plpgsql AS $$
