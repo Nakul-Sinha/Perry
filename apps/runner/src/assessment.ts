@@ -12,13 +12,15 @@ const safePath = (path: string) => path.length <= 4096 && !/[\\\x00-\x1f\x7f\uD8
 export interface AssessmentDetails {
   checks?: CheckEvidence[];
   connection?: Pick<Provenance, "backend" | "requestedModel">;
+  observedUsage?: Pick<Provenance, "actualModel" | "usage">;
 }
 
 export async function createAssessment(snapshot: Snapshot | null, input: ReportInput, details: AssessmentDetails = {}): Promise<CodeAssessment> {
   const connection = details.connection ?? {backend: "static", requestedModel: null};
   const provenance: Provenance = {
     engineVersion: "0.0.0", profileVersion: "local-preview-1", promptVersion: null, packVersion: null,
-    ...connection, actualModel: null, usage: null, tools: [{name: "node", version: process.versions.node}],
+    ...connection, actualModel: details.observedUsage?.actualModel ?? null, usage: details.observedUsage?.usage ?? null,
+    tools: [{name: "node", version: process.versions.node}],
   };
   const limitations = [...input.inspection.limitations];
   if (!snapshot) {

@@ -29,6 +29,8 @@ The [source-set profile](source-set-checks.md) adds a strict `1.1` check variant
 
 Provenance records known engine/profile/prompt/procedure/tool versions and the selected backend. Requested model and actual observed model remain separate; unknown actual model, usage, prompt or procedure values are null. Partial token counts do not imply complete account consumption or a dollar cost. Static mode cannot claim model or token usage.
 
+For OpenAI review calls, reported input and output token counts are aggregated across observed investigator and verifier responses. A partial count is an observed subtotal when another attempt or component is unavailable; missing values are not zero. Reported accounting means counts were available for every attempted call, not that the review succeeded. An actual model is retained only when all attempts report the requested identifier or the same dated revision. Responses lost before parsing, terminated processes, question answers and provider-side billing are not durably accounted for by this assessment.
+
 ## Readiness and legacy results
 
 GitHub readiness remains separate mutable data. A same-commit CI change can recompute readiness and render the immutable assessment without repeating inference. Unknown prerequisites prevent MERGE. Partial coverage caps the score at 4, material findings remain blockers, and failed, canceled, stale or unassessed reviews stay provisional `HOLD | 0/10`. Unassessed pinned source may still show factual technical changes; stale and failed summaries suppress those changes.

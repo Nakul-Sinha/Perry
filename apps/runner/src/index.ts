@@ -17,6 +17,7 @@ import { runPairCommand } from "./pair-cli.ts";
 import { runRemote } from "./remote-runner.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { policyNotices, readRepositoryPolicy, startPolicyDeadline } from "./repository-policy.ts";
+import { ProviderUsage } from "./provider-usage.ts";
 
 const usage = [
   "Usage: pnpm review:local --repo <checkout-root> --base <full-commit-id> --head <full-commit-id>",
@@ -55,6 +56,7 @@ async function run(args: string[]) {
   }
   let options;
   let selection;
+  const providerUsage = new ProviderUsage();
   const stopped = new AbortController();
   const startedAt = Date.now();
   let clearDeadline = () => {};
@@ -75,7 +77,7 @@ async function run(args: string[]) {
     if ((options.module && !options.test) || (args[0] === "ask" && options.test)) throw new Error();
     if (options.source && (!options.test || options.module || !validateSourceSet({testPath: options.test,
       files: [options.test, ...options.source].map(path => ({path, source: ""}))}).ok)) throw new Error();
-    selection = selectModel(options, stopped.signal);
+    selection = selectModel(options, stopped.signal, args[0] === "review" ? providerUsage : undefined);
   } catch {
     console.error(usage);
     return 2;
@@ -202,17 +204,18 @@ async function run(args: string[]) {
   const backend = options["anthropic-model"] !== undefined ? "anthropic" : options["openai-model"] !== undefined ? "openai"
     : options["opencode-chat-model"] !== undefined ? "opencode-chat" : options["claude-cli-model"] !== undefined ? "claude-cli" : "static";
   const connection = {backend, requestedModel: selection?.model ?? null} as const;
+  const observedUsage = providerUsage.snapshot();
   let assessment: CodeAssessment;
-  try { assessment = await createAssessment(snapshot, input, {checks, connection}); }
+  try { assessment = await createAssessment(snapshot, input, {checks, connection, observedUsage}); }
   catch {
     input = {snapshot, readiness: localReadiness, assessment: "failed", inspection: {changes: [], findings: [], coverage: [],
       limitations: ["Source evidence could not be assembled into the supported assessment contract. No current bug assessment is available."]}};
-    assessment = await createAssessment(snapshot, input, {connection});
+    assessment = await createAssessment(snapshot, input, {connection, observedUsage});
   }
   if (stopped.signal.aborted && assessment.status !== "canceled") {
     input = {snapshot, readiness: localReadiness, assessment: "canceled", inspection: {changes: [], findings: [], coverage: [],
       limitations: ["The review was cancelled or reached its approved deadline."]}};
-    assessment = await createAssessment(snapshot, input, {connection});
+    assessment = await createAssessment(snapshot, input, {connection, observedUsage});
   }
   clearDeadline();
   process.removeListener("SIGINT", shutdown);

@@ -4,6 +4,7 @@ import { opencodeMessage } from "./opencode.ts";
 import { postModelJson } from "./provider-http.ts";
 import { nativeClaudeBackend, NativeClaudeUnavailable } from "./native-claude.ts";
 import { payloadWithHistory, type HistoryContext } from "./history-context.ts";
+import type { ProviderUsage } from "./provider-usage.ts";
 
 export type ContextFile = {
   path: string; ref: "head" | "merge_base" | "base"; sha: string; text: string; changed: boolean;
@@ -161,7 +162,7 @@ const providers = [
   {flag: "claude-cli-model", label: "native Claude Code", key: undefined},
 ] as const;
 
-export function selectModel(options: Partial<Record<typeof providers[number]["flag"], string | undefined>>, signal?: AbortSignal) {
+export function selectModel(options: Partial<Record<typeof providers[number]["flag"], string | undefined>>, signal?: AbortSignal, usage?: ProviderUsage) {
   const selected = providers.filter(p => options[p.flag] !== undefined);
   if (selected.length === 0) return;
   if (selected.length > 1) throw new Error("Select one model provider.");
@@ -179,6 +180,7 @@ export function selectModel(options: Partial<Record<typeof providers[number]["fl
     return async (role, payload) => {
       const key = provider.key && process.env[provider.key];
       if (!key) throw new MissingModelAccess(provider.label + " API access is unavailable. Supply " + provider.key + " to the local Perry process.");
+      if (provider.flag === "openai-model") return openaiMessage(id, prompts[role], payload, key, signal, usage?.begin());
       return send(id, prompts[role], payload, key, signal);
     };
   };
