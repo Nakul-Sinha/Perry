@@ -24,6 +24,7 @@ import { checkOwnerAccess } from "./owner-access.ts";
 import { ownerHttp } from "./owner-http.ts";
 import { ReportStore } from "./report-store.ts";
 import { RetentionObservationStore } from "./retention-observation.ts";
+import { retentionPreview, RetentionPreviewError } from "./retention-preview.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -63,6 +64,15 @@ async function main() {
       const totals = await usage.totals(scope);
       console.log("UTC day: " + totals.date + "\nAdmitted assessments: " + totals.used
         + "\nDaily limit: " + (limit ?? "unlimited") + "\nCounts include admissions while a limit is enabled.");
+    } finally { await pool.end(); }
+    return;
+  }
+  if (args[0] === "--retention-preview") {
+    if (args.length > 2) throw new RetentionPreviewError();
+    const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    try {
+      const sample = await retentionPreview(pool, scope, args[1] ?? "0");
+      console.log("Approximate sample only; this does not authorize deletion. Rows may change between pages. Protection details are unavailable.\n" + JSON.stringify(sample));
     } finally { await pool.end(); }
     return;
   }
@@ -262,7 +272,7 @@ async function main() {
 }
 
 main().catch(error => {
-  const message = error instanceof PairingFileError || error instanceof LifecycleError || error instanceof Error && error.message.startsWith("Configure PERRY_") ? error.message : "Perry control could not start. Check the database, App configuration and port.";
+  const message = error instanceof PairingFileError || error instanceof LifecycleError || error instanceof RetentionPreviewError || error instanceof Error && error.message.startsWith("Configure PERRY_") ? error.message : "Perry control could not start. Check the database, App configuration and port.";
   console.error(message);
   process.exitCode = 1;
 });
