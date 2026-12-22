@@ -138,14 +138,26 @@ const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const severities = new Set(["low", "medium", "high", "critical"]);
 class MissingModelAccess extends Error {}
 
-export function anthropicBackend(model: string, access = () => process.env.ANTHROPIC_API_KEY, signal?: AbortSignal): Call {
+export function anthropicBackend(model: string, access = () => process.env.ANTHROPIC_API_KEY, signal?: AbortSignal, usage?: ProviderUsage): Call {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(model)) throw new Error("Select an explicit Anthropic model ID.");
   return async (role, payload) => {
     const apiKey = access();
     if (!apiKey) throw new MissingModelAccess("Anthropic API access is unavailable. Supply ANTHROPIC_API_KEY to the local Perry process.");
+    const observe = usage?.begin();
     const message = await postModelJson("https://api.anthropic.com/v1/messages", apiKey, {
       model, max_tokens: 3_000, system: prompts[role], messages: [{ role: "user", content: payload }],
     }, signal);
+    if (observe && record(message)) {
+      const returned = message.model;
+      const actualModel = typeof returned === "string" && returned.length <= 128 && (returned === model
+        || returned.startsWith(model + "-") && /^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(returned.slice(model.length + 1))) ? returned : null;
+      const reported = record(message.usage) ? message.usage : {};
+      const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+      const parts = [reported.input_tokens, reported.cache_creation_input_tokens, reported.cache_read_input_tokens];
+      const input = parts.every(count) ? (parts as number[]).reduce((total, value) => total + value, 0) : null;
+      observe({model:actualModel, inputTokens:input !== null && Number.isSafeInteger(input) ? input : null,
+        outputTokens:count(reported.output_tokens) ? reported.output_tokens : null});
+    }
     if (!record(message) || message.stop_reason !== "end_turn" || !Array.isArray(message.content) || message.content.length !== 1
       || !record(message.content[0]) || message.content[0].type !== "text" || typeof message.content[0].text !== "string"
       || !message.content[0].text.trim() || Buffer.byteLength(message.content[0].text) > maxReply) {
@@ -175,7 +187,7 @@ export function selectModel(options: Partial<Record<typeof providers[number]["fl
       if (id !== model) throw new Error("The native model selection changed.");
       return (role, payload) => native.complete(prompts[role], payload);
     }
-    if (provider.flag === "anthropic-model") return anthropicBackend(id, undefined, signal);
+    if (provider.flag === "anthropic-model") return anthropicBackend(id, undefined, signal, usage);
     const send = provider.flag === "openai-model" ? openaiMessage : opencodeMessage;
     return async (role, payload) => {
       const key = provider.key && process.env[provider.key];
