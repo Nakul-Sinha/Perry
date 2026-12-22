@@ -103,6 +103,15 @@ export class PairingStore {
     return row.rows[0]?.id ?? null;
   }
 
+  // The caller owns the repository lifecycle transaction and authorization fence.
+  async listWithClient(client: PoolClient, scope: RunnerScope): Promise<{runners: {id: string; revoked: boolean}[]; truncated: boolean}> {
+    const result = await client.query<{id: string; revoked: boolean}>(`
+      SELECT id, revoked_at IS NOT NULL AS revoked FROM perry_runners
+      WHERE installation_id = $1 AND repo_id = $2 ORDER BY (revoked_at IS NOT NULL), id LIMIT 101
+    `, scopeValues(scope));
+    return {runners: result.rows.slice(0, 100), truncated: result.rows.length > 100};
+  }
+
   async revoke(scope: RunnerScope, id: string): Promise<boolean> {
     scopeValues(scope);
     return withRepositoryAccess(this.pool, scope, client => this.revokeWithClient(client, scope, id));

@@ -26,7 +26,11 @@ export interface OwnerHttpOptions {
   callbackUrl: string;
   github: GitHub;
   store: Store;
-  pairs: {issueWithClient(client: PoolClient, scope: OwnerScope): Promise<{code: string; expiresAt: Date}>};
+  pairs: {
+    issueWithClient(client: PoolClient, scope: OwnerScope): Promise<{code: string; expiresAt: Date}>;
+    listWithClient(client: PoolClient, scope: OwnerScope): Promise<{runners: {id: string; revoked: boolean}[]; truncated: boolean}>;
+    revokeWithClient(client: PoolClient, scope: OwnerScope, id: string): Promise<boolean>;
+  };
   reports?: Pick<ReportStore, "getWithClient">;
   currentAccess(input: {scope: OwnerScope; userId: string; userToken: string}): Promise<OwnerAccess>;
 }
@@ -117,7 +121,8 @@ export function ownerHttp(options: OwnerHttpOptions) {
         return redirect("/owner/setup", [clearPending, cookie(names.session, session, 28800), cookie(names.csrf, csrf, 28800)]);
       }
       const report = /^\/owner\/reports\/([A-Za-z0-9_-]{43})$/.exec(url.pathname);
-      if ((!report && !["/owner/setup", "/owner/logout", "/owner/pairing"].includes(url.pathname)) || url.search) return fail(404);
+      const revoke = /^\/owner\/runners\/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\/revoke$/i.exec(url.pathname);
+      if ((!report && !revoke && !["/owner/setup", "/owner/logout", "/owner/pairing"].includes(url.pathname)) || url.search) return fail(404);
       if (url.pathname === "/owner/setup" || report ? req.method !== "GET" : req.method !== "POST") return fail(405);
       const session = jar.get(names.session), csrfCookie = jar.get(names.csrf);
       if (!session || !opaque.test(session) || !csrfCookie || !opaque.test(csrfCookie)) return fail(401);
@@ -138,7 +143,7 @@ export function ownerHttp(options: OwnerHttpOptions) {
       const access = await options.currentAccess({scope, userId:loaded.userId, userToken:secret.accessToken});
       if (access.access === "expired") {await store.logout(scope, hash(session)); return reply(401, "Session expired.", {"Set-Cookie":clearSession});}
       if (access.access === "unavailable") return fail(503);
-      if (!["read", "manage"].includes(access.access) || url.pathname === "/owner/pairing" && access.access !== "manage") return fail(403);
+      if (!["read", "manage"].includes(access.access) || (url.pathname === "/owner/pairing" || revoke) && access.access !== "manage") return fail(403);
       if (report) {
         if (!options.reports) return fail(404);
         const retrieved = await store.withSession(scope, loaded, client => options.reports!.getWithClient(client, scope, report[1]!));
@@ -152,11 +157,19 @@ export function ownerHttp(options: OwnerHttpOptions) {
         if (!issued) return fail(401);
         return reply(200, `<h1>Runner pairing</h1><p>Copy this single-use code:</p><pre>${escape(issued.value.code)}</pre>`);
       }
-      const fenced = await store.withSession(scope, loaded, async () => true);
+      if (revoke) {
+        const revoked = await store.withSession(scope, loaded, client => options.pairs.revokeWithClient(client, scope, revoke[1]!));
+        if (!revoked) return fail(401);
+        return redirect("/owner/setup");
+      }
+      const fenced = await store.withSession(scope, loaded, async client => access.access === "manage"
+        ? options.pairs.listWithClient(client, scope) : null);
       if (!fenced) return fail(401);
       const field = `<input type="hidden" name="csrf" value="${escape(secret.csrfToken)}">`;
       const pairing = access.access === "manage" ? `<form method="post" action="/owner/pairing">${field}<button>Issue pairing code</button></form>` : "";
-      return reply(200, `<h1>Perry setup</h1>${pairing}<form method="post" action="/owner/logout">${field}<button>Log out</button></form>`);
+      const runners = fenced.value ? `<h2>Paired runners</h2><p>Runner availability is not shown.</p><ul>${fenced.value.runners.map(runner =>
+        `<li><code>${escape(runner.id)}</code> ${runner.revoked ? "Revoked" : `<form method="post" action="/owner/runners/${escape(runner.id)}/revoke">${field}<button>Revoke</button></form>`}</li>`).join("")}</ul>${fenced.value.truncated ? "<p>Only the first 100 runners are shown. Use the operator CLI for other runner IDs.</p>" : ""}` : "";
+      return reply(200, `<h1>Perry setup</h1>${pairing}${runners}<form method="post" action="/owner/logout">${field}<button>Log out</button></form>`);
     } catch {return fail(503);}
   };
 }
