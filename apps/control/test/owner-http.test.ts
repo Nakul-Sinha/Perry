@@ -27,7 +27,8 @@ test("owner login, access checks, CSRF and pairing are fenced", async t => {
       async withSession(_scope: unknown, _identity: unknown, action: any) {return live ? {value:await action({})} : null;},
       async logout() {live=false; return true;},
     },
-    pairs: {async issueWithClient() {issues++; return {code:"single-use-code",expiresAt:new Date()};}},
+    pairs: {async issueWithClient() {issues++; return {code:"single-use-code",expiresAt:new Date()};},
+      async listWithClient() {return {runners:[],truncated:false};}, async revokeWithClient() {return false;}},
     async currentAccess(input: any) {checks++; assert.equal(input.scope,scope); assert.equal(input.userToken,"synthetic-token"); return {access};},
   } as unknown as OwnerHttpOptions;
   const server = createServer((req,res) => void ownerHttp(options)(req,res));
