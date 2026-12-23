@@ -201,6 +201,19 @@ Control also records when it first observes already-completed requests, scanning
 
 For a read-only sample of the configured repository's retention state, run `pnpm dev:control --retention-preview`. On an older database, initialize the upgraded lifecycle schema by starting the updated control service before running the preview. Pass the returned `nextCursor` as an argument to inspect another page. The cursor and scanned count reflect the shared database's global ID sequence, so keep this diagnostic with trusted database operators. Pages can change while work is running; a new scan can find late commits missed by an earlier pass. Counts older than 30 days are apparent ages only. The preview does not inspect all recovery protections and does not authorize deletion.
 
+A trusted database operator can select stored question IDs for the configured installation and repository with this parameterized query, binding `$1` to `PERRY_INSTALLATION_ID`, `$2` to `PERRY_REPOSITORY_ID` and `$3` to `0` for the first page or the last returned ID for the next page:
+
+```sql
+SELECT id, comment_id FROM perry_mentions
+WHERE request->>'installationId' = $1 AND request->>'repoId' = $2
+  AND request->>'kind' = 'question' AND state = 'done' AND id > $3::bigint
+ORDER BY id LIMIT 100;
+```
+
+This is a list of possible selections, not proof that a question can be retired. After stopping and fully draining every control process and upgrading every writer, an operator can run `pnpm dev:control --retire-question ID` for one selected record. The command immediately removes that question's stored request and result and its correctly scoped mapped delivery receipts, while atomically recording a replay tombstone. It requires a valid saved answer receipt and refuses uncertain identity, target reports or watches, matching remote jobs, inconsistent delivery mapping, busy lifecycle or thread locks, and missing required schemas. It leaves the saved answer slot, GitHub comment, unmapped receipts and other requests, reports and watches intact. There is no age check: the operator selects when to retire a record, and this does not provide automatic 30-day retention or verify that the GitHub comment still exists.
+
+All compatible services and their external work must be fully stopped and drained before retirement. The locks cannot fence older writers, direct database mutations, already-issued source tokens, remote work or external writes. A lost database lease can precede completion of in-flight effects. Tombstones prevent the same comment from being recreated while the repository stays connected; explicit disconnect purges them, so a captured signed webhook may recreate the request after reconnect. Treat local caches, GitHub comments and backups separately.
+
 The disconnect purge also removes scoped request deduplication records. After an explicit reconnect, a captured valid webhook may be accepted again, including with a different delivery ID. Keep webhook secrets private and rotate a compromised secret before reconnecting. Automatic review-data retirement is not enabled; future retirement must preserve deduplication while the repository remains connected and must not run alongside older control versions that ignore those records.
 
 On each stopped control/runner device, identify the exact owned cache at `CACHE_ROOT/INSTALLATION_ID/REPOSITORY_ID.git` and the selected private runner identity file. Resolve and verify those paths inside the intended private directory before removing them using the device's normal file tools. Never delete a developer's working clone as cache cleanup. Apply the documented backup expiry policy and review any published comments separately. Cleanup after a lost service lease aborts active assessment and source requests before releasing healthy publication fences.
