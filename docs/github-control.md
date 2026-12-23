@@ -173,6 +173,16 @@ pnpm dev:control --disconnect
 
 The command refuses while a service, publisher or other scoped operation still holds an active repository lease. On success it transactionally removes that repository's requests, assessments, comment receipts, freshness watches, remote jobs, runner identities, enrollment codes, usage state and mapped delivery receipts. A persistent disconnected marker prevents service startup, new mentions and pairing issuance. Repeating the command is safe. Another repository's records are preserved.
 
+To pause a repository without deleting its stored data, stop and fully drain every control process and scoped operation for that repository, then run:
+
+```sh
+pnpm dev:control --suspend
+```
+
+The command fails immediately if a repository lifecycle lease is still held; it does not wait for or cancel work. Compatible Perry control services and scoped operations cannot start while suspended. Run `pnpm dev:control --resume` after verifying upstream access to clear the suspension. Disconnect and suspension are independent: reconnect does not clear a suspension, and resume does not reconnect a disconnected repository. The access-change signal remains an unverified diagnostic and is not cleared by either command.
+
+This is an operator-controlled pause, not automatic revocation. Stop and upgrade every control process: older versions do not enforce the suspension. A lost database lease may release the lock before a failing process finishes unwinding, and direct store calls outside the supported control entry points do not all take this fence. Reconcile already-issued GitHub tokens, remote runner work, copied source, external writes and uncertain receipts separately. Do not rely on this command to cancel them.
+
 Explicitly reconnect before starting control again:
 
 ```sh
@@ -185,11 +195,11 @@ Published GitHub comments, provider/client retention, database backups, already 
 
 Control records a persistent, scoped access-change signal for signed payloads presented as installation deletion or repository removal events. Run `pnpm dev:control --access-status` to inspect it. The signal is unverified: the event header is not signed and older signed payloads can be replayed. A signal can therefore be false or stale, and its absence does not prove access. It only emits a diagnostic warning; it does not stop intake, running jobs, publication, owner actions or remote claims, and readiness remains unchanged. Verify current GitHub installation access separately. Oversized webhook payloads remain subject to the 256 KiB intake limit.
 
-The signal retains the installation and repository IDs and first-observed timestamp through disconnect and reconnect. There is no supported acknowledgement or automatic removal yet. Stop control and use the explicit disconnect procedure if access must be revoked; reconcile upstream grants, active or uncertain external writes, local caches and backups separately. A later recovery protocol must handle concurrent events and replay before it can safely clear the signal. GitHub signs the [payload contents](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries), not the event header.
+The signal retains the installation and repository IDs and first-observed timestamp through disconnect and reconnect. There is no supported acknowledgement or automatic removal yet. Stop control and use the suspension or disconnect procedure as appropriate; reconcile upstream grants, active or uncertain external writes, local caches and backups separately. A later recovery protocol must handle concurrent events and replay before it can safely clear the signal. GitHub signs the [payload contents](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries), not the event header.
 
 Control also records when it first observes already-completed requests, scanning a limited number of mention IDs per pass. The scan traverses the shared mention table for each repository, so a large backlog can delay observation for weeks. This does not delete review data or establish a 30-day deletion deadline. A future retention policy must account for database clock changes and recovery requirements before using these observations.
 
-For a read-only sample of the configured repository's retention state, run `pnpm dev:control --retention-preview`. Pass the returned `nextCursor` as an argument to inspect another page. The cursor and scanned count reflect the shared database's global ID sequence, so keep this diagnostic with trusted database operators. Pages can change while work is running; a new scan can find late commits missed by an earlier pass. Counts older than 30 days are apparent ages only. The preview does not inspect all recovery protections and does not authorize deletion.
+For a read-only sample of the configured repository's retention state, run `pnpm dev:control --retention-preview`. On an older database, initialize the upgraded lifecycle schema by starting the updated control service before running the preview. Pass the returned `nextCursor` as an argument to inspect another page. The cursor and scanned count reflect the shared database's global ID sequence, so keep this diagnostic with trusted database operators. Pages can change while work is running; a new scan can find late commits missed by an earlier pass. Counts older than 30 days are apparent ages only. The preview does not inspect all recovery protections and does not authorize deletion.
 
 The disconnect purge also removes scoped request deduplication records. After an explicit reconnect, a captured valid webhook may be accepted again, including with a different delivery ID. Keep webhook secrets private and rotate a compromised secret before reconnecting. Automatic review-data retirement is not enabled; future retirement must preserve deduplication while the repository remains connected and must not run alongside older control versions that ignore those records.
 

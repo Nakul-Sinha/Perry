@@ -112,6 +112,8 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
+Access-change signals merged in [#47](https://github.com/Nakul-Sinha/Perry/pull/47) at `7f339ef` after audit and final-head build and sandbox CI. The operator suspension checkout is `~/.codex/worktrees/perry-operator-suspension/Perry`, branch `codex/operator-access-suspension`. It adds a non-destructive manual pause for stopped, drained, compatible services. Automatic suspension, replay-aware signal acknowledgement and deletion remain open. Already-issued tokens and uncertain external operations require separate reconciliation.
+
 OpenCode usage merged in [#46](https://github.com/Nakul-Sinha/Perry/pull/46) at `ba522c3` after an independent audit and final-head build and sandbox CI. The access reconciliation checkout is `~/.codex/worktrees/perry-access-suspension/Perry`, branch `codex/suspend-repository-access`. It records scoped, unverified access-change signals for operator diagnosis; this does not fence any work or confirm actual access. Safe suspension, replay-aware acknowledgement and deletion remain open. Live provider and App acceptance remain in issues #6 and #7.
 
 Anthropic usage merged in [#45](https://github.com/Nakul-Sinha/Perry/pull/45) at `1616b31` after independent audit and final-head CI. The active checkout is `~/.codex/worktrees/perry-opencode-usage/Perry`, branch `codex/report-opencode-usage`, based on that merge. It adds conservative OpenCode review usage accounting. Missing cache components remain unknown, and output already includes reasoning. Live provider acceptance remains open in issue #7. Provider-side billing, durable failed-attempt accounting and question usage remain incomplete.
