@@ -26,6 +26,7 @@ import { ReportStore } from "./report-store.ts";
 import { RetentionObservationStore } from "./retention-observation.ts";
 import { retentionPreview, RetentionPreviewError } from "./retention-preview.ts";
 import { AccessReconciliationStore } from "./access-reconciliation.ts";
+import { retireQuestion } from "./retire-question.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -94,6 +95,15 @@ async function main() {
       await access.init();
       if (!await access.acknowledge(scope, args[1])) throw new Error("The signal changed or is unavailable. Run --access-status again.");
       console.log("Acknowledged the access-change signal. This does not confirm access or change suspension.");
+    } finally { await pool.end(); }
+    return;
+  }
+  if (args[0] === "--retire-question") {
+    if (args.length !== 2 || !args[1]) throw new Error("Provide one stored question ID for retirement.");
+    const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000, statement_timeout: 5000});
+    try {
+      await retireQuestion(pool, scope, args[1]);
+      console.log("Question payload retired. Saved slots and published GitHub comments remain.");
     } finally { await pool.end(); }
     return;
   }
