@@ -72,8 +72,11 @@ function mention(payload: unknown): MentionRequest | undefined {
     commentId: id(comment.id), sender: sender.login, senderId, ...command, isPR };
 }
 
+export type AccessChange = {installationId: string; repositoryIds: string[] | null};
+
 export function webhookHandler(secret: string, accept: (id: string, request: MentionRequest) => Promise<void>,
-  onRevocation?: (delivery: string, userId: string) => Promise<void>) {
+  onRevocation?: (delivery: string, userId: string) => Promise<void>,
+  onAccessChange?: (change: AccessChange) => Promise<void>) {
   if (!secret) throw new Error("Configure a webhook signing secret.");
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     function finish(status: number) {
@@ -104,9 +107,28 @@ export function webhookHandler(secret: string, accept: (id: string, request: Men
     const expected = createHmac("sha256", secret).update(raw).digest();
     if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) return finish(401);
     const event = req.headers["x-github-event"];
-    if (event !== "issue_comment" && (event !== "github_app_authorization" || !onRevocation)) return finish(204);
+    if (event !== "issue_comment" && (event !== "github_app_authorization" || !onRevocation)
+      && (!onAccessChange || (event !== "installation" && event !== "installation_repositories"))) return finish(204);
     const delivery = req.headers["x-github-delivery"];
     if (typeof delivery !== "string" || !guid.test(delivery)) return finish(400);
+    if (event === "installation" || event === "installation_repositories") {
+      let change: AccessChange;
+      try {
+        const payload = object(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(raw)));
+        if (payload.action !== (event === "installation" ? "deleted" : "removed")) return finish(204);
+        const installationId = id(object(payload.installation).id);
+        if (event === "installation") change = {installationId, repositoryIds: null};
+        else {
+          const repositories = payload.repositories_removed;
+          if (!Array.isArray(repositories)) return finish(400);
+          change = {installationId, repositoryIds: repositories.map(repo => id(object(repo).id))};
+        }
+      } catch {return finish(400);}
+      // GitHub signs the body, not the event header. This is a reconciliation
+      // trigger, not proof of current access or permission to restore it.
+      try {await onAccessChange!(change);} catch {return finish(503);}
+      return finish(202);
+    }
     if (event === "github_app_authorization") {
       let userId: string;
       try {

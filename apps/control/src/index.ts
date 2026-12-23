@@ -25,6 +25,7 @@ import { ownerHttp } from "./owner-http.ts";
 import { ReportStore } from "./report-store.ts";
 import { RetentionObservationStore } from "./retention-observation.ts";
 import { retentionPreview, RetentionPreviewError } from "./retention-preview.ts";
+import { AccessReconciliationStore } from "./access-reconciliation.ts";
 
 function required(name: string) {
   const value = process.env[name];
@@ -46,7 +47,7 @@ async function main() {
       await lifecycle.init();
       if (args[0] === "--disconnect") {
         await lifecycle.disconnect(scope);
-        console.log("Disconnected the repository and removed its stored control data. Published GitHub comments, local caches and backups require separate cleanup.");
+        console.log("Disconnected the repository and removed stored review data. Lifecycle and access-change markers, published GitHub comments, local caches and backups have separate retention.");
       } else {
         await lifecycle.connect(scope);
         console.log("Connected the repository. Previous runner identities and stored assessments remain removed.");
@@ -64,6 +65,17 @@ async function main() {
       const totals = await usage.totals(scope);
       console.log("UTC day: " + totals.date + "\nAdmitted assessments: " + totals.used
         + "\nDaily limit: " + (limit ?? "unlimited") + "\nCounts include admissions while a limit is enabled.");
+    } finally { await pool.end(); }
+    return;
+  }
+  if (args[0] === "--access-status") {
+    if (args.length !== 1) throw new Error("Run --access-status without arguments for the configured repository.");
+    const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    try {
+      const access = new AccessReconciliationStore(pool);
+      await access.init();
+      console.log(await access.status(scope) ? "An unverified access-change signal requires investigation. Work is not suspended."
+        : "No access-change signal recorded. This does not confirm current repository access.");
     } finally { await pool.end(); }
     return;
   }
@@ -149,6 +161,9 @@ async function main() {
     const store = new Store(pool, ownerSettings ? {appId: required("PERRY_APP_ID"), origin: ownerSettings.origin} : undefined);
     await store.init();
     const retentionObservations = new RetentionObservationStore(pool);
+    const accessReconciliation = new AccessReconciliationStore(pool);
+    await accessReconciliation.init();
+    if (await accessReconciliation.status(scope)) console.error("An unverified access-change signal requires investigation. Work is not suspended.");
     const reports = ownerSettings ? new ReportStore(pool) : undefined;
     await reports?.init();
     const usage = new UsageStore(pool);
@@ -180,7 +195,11 @@ async function main() {
       if (request.installationId === installation && request.repoId === repository) await store.accept(delivery, request);
     }, owners ? async (delivery, userId) => {
       await owners.revokeUser(ownerScope.appId, userId, createHash("sha256").update(delivery).digest("hex"));
-    } : undefined);
+    } : undefined, async change => {
+      if (change.installationId === installation && (change.repositoryIds === null || change.repositoryIds.includes(repository))) {
+        if (await accessReconciliation.mark(scope)) console.error("An unverified access-change signal requires investigation. Work is not suspended.");
+      }
+    });
     const server = createServer((req, res) => {
       if (shutdown.signal.aborted) { res.writeHead(503).end(); return; }
       if (req.method === "GET" && req.url === "/health/live") { res.writeHead(200).end("ok"); return; }
