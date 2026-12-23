@@ -80,8 +80,20 @@ async function main() {
     try {
       const access = new AccessReconciliationStore(pool);
       await access.init();
-      console.log(await access.status(scope) ? "An unverified access-change signal requires investigation. Work is not suspended."
+      const revision = await access.current(scope);
+      console.log(revision ? "An unverified access-change signal requires investigation. Work is not suspended.\nRevision: " + revision
         : "No access-change signal recorded. This does not confirm current repository access.");
+    } finally { await pool.end(); }
+    return;
+  }
+  if (args[0] === "--acknowledge-access") {
+    if (args.length !== 2 || !args[1]) throw new Error("Provide the revision shown by --access-status.");
+    const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
+    try {
+      const access = new AccessReconciliationStore(pool);
+      await access.init();
+      if (!await access.acknowledge(scope, args[1])) throw new Error("The signal changed or is unavailable. Run --access-status again.");
+      console.log("Acknowledged the access-change signal. This does not confirm access or change suspension.");
     } finally { await pool.end(); }
     return;
   }
@@ -169,7 +181,14 @@ async function main() {
     const retentionObservations = new RetentionObservationStore(pool);
     const accessReconciliation = new AccessReconciliationStore(pool);
     await accessReconciliation.init();
-    if (await accessReconciliation.status(scope)) console.error("An unverified access-change signal requires investigation. Work is not suspended.");
+    let lastAccessWarning = 0;
+    const warnAccess = () => {
+      const now = Date.now();
+      if (now - lastAccessWarning < 60_000) return;
+      lastAccessWarning = now;
+      console.error("An unverified access-change signal requires investigation. Work is not suspended.");
+    };
+    if (await accessReconciliation.status(scope)) warnAccess();
     const reports = ownerSettings ? new ReportStore(pool) : undefined;
     await reports?.init();
     const usage = new UsageStore(pool);
@@ -203,7 +222,8 @@ async function main() {
       await owners.revokeUser(ownerScope.appId, userId, createHash("sha256").update(delivery).digest("hex"));
     } : undefined, async change => {
       if (change.installationId === installation && (change.repositoryIds === null || change.repositoryIds.includes(repository))) {
-        if (await accessReconciliation.mark(scope)) console.error("An unverified access-change signal requires investigation. Work is not suspended.");
+        await accessReconciliation.mark(scope);
+        warnAccess();
       }
     });
     const server = createServer((req, res) => {
