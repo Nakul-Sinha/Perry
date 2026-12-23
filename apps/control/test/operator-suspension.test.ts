@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {test} from "node:test";
+import {Pool} from "pg";
+import {LifecycleStore, withRepositoryAccess} from "../src/lifecycle-store.ts";
+
+const database = process.env.PERRY_TEST_DATABASE_URL;
+test("operator suspension preserves data and fences drained repository operations", {skip:!database}, async t => {
+  const schema = "perry_suspend_" + randomUUID().replaceAll("-", "");
+  const admin = new Pool({connectionString:database});
+  await admin.query("CREATE SCHEMA " + schema);
+  const pool = new Pool({connectionString:database, options:"-c search_path=" + schema, max:8});
+  t.after(async () => {await pool.end(); await admin.query("DROP SCHEMA " + schema + " CASCADE"); await admin.end();});
+  await pool.query(`CREATE TABLE perry_repository_lifecycle (installation_id text NOT NULL, repo_id text NOT NULL,
+    disconnected_at timestamptz, PRIMARY KEY (installation_id, repo_id));
+    CREATE TABLE perry_remote_jobs (installation_id text, repo_id text, receipt text);
+    INSERT INTO perry_remote_jobs VALUES ('10','20','uncertain'), ('10','21','other');`);
+  const lifecycle = new LifecycleStore(pool);
+  await Promise.all(Array.from({length:4}, () => new LifecycleStore(pool).init()));
+  const scope = {installationId:"10",repoId:"20"}, neighbor = {installationId:"10",repoId:"21"};
+  const lease = await lifecycle.holdService(scope);
+  await assert.rejects(lifecycle.suspend(scope), /Stop all control processes/);
+  await lease.close();
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>(resolve => {entered = resolve;});
+  const gate = new Promise<void>(resolve => {release = resolve;});
+  const operation = withRepositoryAccess(pool, scope, async () => {entered(); await gate;});
+  await ready;
+  await assert.rejects(lifecycle.suspend(scope), /Stop all control processes/);
+  release(); await operation;
+  await lifecycle.suspend(scope);
+  await lifecycle.suspend(scope);
+  await assert.rejects(lifecycle.holdService(scope), /repository is suspended/);
+  await assert.rejects(withRepositoryAccess(pool, scope, async () => {}), /repository is suspended/);
+  const otherLease = await lifecycle.holdService(neighbor); await otherLease.close();
+  assert.deepEqual((await pool.query("SELECT receipt FROM perry_remote_jobs ORDER BY receipt")).rows,
+    [{receipt:"other"},{receipt:"uncertain"}]);
+  await lifecycle.connect(scope);
+  await assert.rejects(lifecycle.holdService(scope), /repository is suspended/);
+  await new LifecycleStore(pool).init();
+  await assert.rejects(lifecycle.holdService(scope), /repository is suspended/);
+  await lifecycle.resume(scope);
+  const resumed = await lifecycle.holdService(scope); await resumed.close();
+  await lifecycle.disconnect(scope);
+  await lifecycle.suspend(scope);
+  await lifecycle.resume(scope);
+  await assert.rejects(lifecycle.holdService(scope), /repository is disconnected/);
+  await lifecycle.connect(scope);
+  const connected = await lifecycle.holdService(scope); await connected.close();
+});

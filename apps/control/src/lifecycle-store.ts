@@ -11,11 +11,12 @@ export function repositoryScope(scope: RunnerScope): string {
 }
 
 export async function assertRepositoryActive(client: PoolClient, scope: RunnerScope) {
-  const row = await client.query<{disconnected: boolean}>(`
-    SELECT disconnected_at IS NOT NULL AS disconnected FROM perry_repository_lifecycle
+  const row = await client.query<{disconnected: boolean; suspended: boolean}>(`
+    SELECT disconnected_at IS NOT NULL AS disconnected, suspended_at IS NOT NULL AS suspended FROM perry_repository_lifecycle
     WHERE installation_id = $1 AND repo_id = $2
   `, [scope.installationId, scope.repoId]);
   if (row.rows[0]?.disconnected) throw new LifecycleError("The repository is disconnected. Run --connect explicitly before starting Perry or requesting new work.");
+  if (row.rows[0]?.suspended) throw new LifecycleError("The repository is suspended. Run --resume explicitly before starting Perry or requesting new work.");
 }
 
 export async function withRepositoryAccess<T>(pool: Pool, scope: RunnerScope, action: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -53,6 +54,7 @@ export class LifecycleStore {
         disconnected_at timestamptz,
         PRIMARY KEY (installation_id, repo_id)
       );
+      ALTER TABLE perry_repository_lifecycle ADD COLUMN IF NOT EXISTS suspended_at timestamptz;
     `);
   }
 
@@ -141,6 +143,25 @@ export class LifecycleStore {
       await client.query(`
         INSERT INTO perry_repository_lifecycle (installation_id, repo_id, disconnected_at) VALUES ($1, $2, NULL)
         ON CONFLICT (installation_id, repo_id) DO UPDATE SET disconnected_at = NULL
+      `, [scope.installationId, scope.repoId]);
+    });
+  }
+
+  async suspend(scope: RunnerScope): Promise<void> {
+    await this.change(scope, async client => {
+      await client.query(`
+        INSERT INTO perry_repository_lifecycle (installation_id, repo_id, suspended_at) VALUES ($1, $2, clock_timestamp())
+        ON CONFLICT (installation_id, repo_id) DO UPDATE
+          SET suspended_at = coalesce(perry_repository_lifecycle.suspended_at, EXCLUDED.suspended_at)
+      `, [scope.installationId, scope.repoId]);
+    });
+  }
+
+  async resume(scope: RunnerScope): Promise<void> {
+    await this.change(scope, async client => {
+      await client.query(`
+        INSERT INTO perry_repository_lifecycle (installation_id, repo_id, suspended_at) VALUES ($1, $2, NULL)
+        ON CONFLICT (installation_id, repo_id) DO UPDATE SET suspended_at = NULL
       `, [scope.installationId, scope.repoId]);
     });
   }

@@ -39,8 +39,8 @@ async function main() {
   if (![installation, repository].every(id => /^[1-9]\d{0,19}$/.test(id))) throw new Error("Invalid repository or installation ID.");
   const scope = {installationId: installation, repoId: repository};
   const args = process.argv.slice(2);
-  if (args[0] === "--disconnect" || args[0] === "--connect") {
-    if (args.length !== 1) throw new LifecycleError("Run --disconnect or --connect without arguments for the configured repository.");
+  if (["--disconnect", "--connect", "--suspend", "--resume"].includes(args[0] ?? "")) {
+    if (args.length !== 1) throw new LifecycleError("Run the repository lifecycle command without arguments for the configured repository.");
     const pool = new Pool({connectionString: required("DATABASE_URL"), connectionTimeoutMillis: 4000});
     try {
       const lifecycle = new LifecycleStore(pool);
@@ -48,9 +48,15 @@ async function main() {
       if (args[0] === "--disconnect") {
         await lifecycle.disconnect(scope);
         console.log("Disconnected the repository and removed stored review data. Lifecycle and access-change markers, published GitHub comments, local caches and backups have separate retention.");
-      } else {
+      } else if (args[0] === "--connect") {
         await lifecycle.connect(scope);
-        console.log("Connected the repository. Previous runner identities and stored assessments remain removed.");
+        console.log("Connected the repository. Previous runner identities and stored assessments remain removed. Any suspension remains in effect.");
+      } else if (args[0] === "--suspend") {
+        await lifecycle.suspend(scope);
+        console.log("Suspended repository access. Stored review data and runner identities remain intact.");
+      } else {
+        await lifecycle.resume(scope);
+        console.log("Cleared repository suspension. A disconnected repository remains disconnected.");
       }
     } finally { await pool.end(); }
     return;
