@@ -112,6 +112,8 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
+Question payload retirement merged in [#50](https://github.com/Nakul-Sinha/Perry/pull/50) at `3de150d` after audit and final-head CI. The remote identity checkout is `~/.codex/worktrees/perry-remote-consumption/Perry`, branch `codex/record-remote-consumption`. It refuses to reuse a remote job when the saved request or same-repository fact differs; conflicts follow the existing provisional failure path. Remote consumption binding, completion receipt retention and automatic deletion remain open.
+
 Access-signal acknowledgement merged in [#49](https://github.com/Nakul-Sinha/Perry/pull/49) at `2c95f5b` after audit and final-head build and sandbox CI. The question-retirement checkout is `~/.codex/worktrees/perry-retention-protections/Perry`, branch `codex/inspect-retention-protections`. It implements explicit retirement of a verified published question with an atomic replay tombstone and preserves its saved answer slot. It does not apply an age rule, retire reviews or remote jobs, delete external comments or establish scheduled retention.
 
 Manual operator suspension merged in [#48](https://github.com/Nakul-Sinha/Perry/pull/48) at `deced02` after audit and final-head build and sandbox CI. The access acknowledgement checkout is `~/.codex/worktrees/perry-access-ack/Perry`, branch `codex/acknowledge-access-signals`. It adds revision-bound operator acknowledgement for advisory signals; it does not establish current access or alter suspension. Automatic suspension and safe retention remain open.

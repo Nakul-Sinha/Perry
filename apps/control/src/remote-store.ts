@@ -85,10 +85,12 @@ export class RemoteStore {
         (id, installation_id, repo_id, comment_id, base_sha, head_sha, same_repository, request)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (installation_id, repo_id, comment_id, base_sha, head_sha) DO UPDATE SET id = j.id
+        WHERE j.request = EXCLUDED.request AND j.same_repository IS NOT DISTINCT FROM EXCLUDED.same_repository
       RETURNING id
     `, [randomUUID(), request.installationId, request.repoId, request.commentId, refs.base, refs.head,
       refs.sameRepository ?? null, JSON.stringify(request)]);
-    return row.rows[0]!.id;
+    if (!row.rows[0]) throw new Error("The remote job identity conflicts with a stored request.");
+    return row.rows[0].id;
   }
 
   async claim(scope: RunnerScope, runnerId: string): Promise<RemoteClaim | null> {

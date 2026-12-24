@@ -61,7 +61,7 @@ test("PostgreSQL scoped remote assessment leases", {skip: !connectionString}, as
     const ids = await Promise.all(Array.from({length: 8}, (_, i) => (i % 2 ? store : other).enqueue(r, refs)));
     assert.equal(new Set(ids).size, 1);
     const id = ids[0]!;
-    assert.equal(await other.enqueue({...r, text: "replacement"}, {...refs, sameRepository: true}), id);
+    await assert.rejects(other.enqueue({...r, text: "replacement"}, {...refs, sameRepository: true}), /remote job identity conflicts/);
     const claim = await other.claim(scope, runner);
     assert.ok(claim);
     assert.equal(claim.jobId, id);
