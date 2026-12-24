@@ -1,6 +1,7 @@
 import type { CommentSlot, GitHubGateway } from "./github.ts";
 import type { MentionRequest } from "./intake.ts";
 import type { Job } from "./store.ts";
+import { receiptForRemoteBody, type RemoteReceipt } from "./remote-receipt.ts";
 import { reviseReadiness, unavailableReadiness, type ReadinessRevision } from "./readiness.ts";
 import { COMMENT_CONTENT_BYTES, decodeReview, failedReview, needsProtectedReport, protectedFindings, publicationFindings, type ReviewBodies } from "./review-result.ts";
 import { COMMENT_BUDGET_BYTES, type CodeAssessment } from "@perry/review";
@@ -39,9 +40,11 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
   let assessment = await job.loadResult<Assessment>();
   if (!assessment) {
     let bodies: Bodies;
+    let receipt: RemoteReceipt | undefined;
     try {
       const result = await evaluate(r, current, job.signal);
       bodies = r.kind === "review" ? decodeReview(result, current) : result;
+      receipt = receiptForRemoteBody(result);
     } catch {
       job.signal.throwIfAborted();
       bodies = r.kind === "review" ? failedReview("Source acquisition or assessment failed. Request another review to retry.")
@@ -49,7 +52,7 @@ export async function processMention(r: MentionRequest, job: Job, github: Gatewa
     }
     if ("answer" in bodies && Buffer.byteLength(bodies.answer) > COMMENT_CONTENT_BYTES) bodies = {answer: "## Perry answer\n\nThe answer exceeds the comment budget. Please narrow the question."};
     assessment = {refs: current, bodies};
-    await job.saveResult(assessment);
+    await job.saveResult(assessment, receipt, job.signal);
   }
   if ("answer" in assessment.bodies) {
     const now = await github.refs(r, job.signal);

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Pool } from "pg";
 import { PairingStore } from "../src/pairing-store.ts";
 import { RemoteStore } from "../src/remote-store.ts";
+import { initRemoteConsumption } from "../src/remote-consumption.ts";
 import { remoteHandler, awaitRemote } from "../src/remote.ts";
 import { runRemoteOnce } from "../../runner/src/remote-runner.ts";
 import { reviewFixture } from "./support/assessment.ts";
@@ -32,7 +33,7 @@ test("a scoped outbound runner completes a durable mention and returns its pair 
   const pairs = new PairingStore(pool);
   const remote = new RemoteStore(pool);
   const mentions = new Store(pool);
-  await pairs.init(); await remote.init(); await mentions.init();
+  await pairs.init(); await remote.init(); await mentions.init(); await initRemoteConsumption(pool);
   const {code} = await pairs.issue(scope);
   const runner = (await pairs.pair(scope,code))!;
   let authorised = true;

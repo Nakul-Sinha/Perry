@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {test} from "node:test";
+import {Pool} from "pg";
+import {Store} from "../src/store.ts";
+import {RemoteStore} from "../src/remote-store.ts";
+import {mintRemoteReceipt} from "../src/remote-receipt.ts";
+import {initRemoteConsumption,saveRemoteConsumption} from "../src/remote-consumption.ts";
+import type {MentionRequest} from "../src/intake.ts";
+
+const database=process.env.PERRY_TEST_DATABASE_URL;
+test("remote consumption saves and binds only an exact host-verified result",{skip:!database,timeout:30000},async t=>{
+ const schema="perry_consume_"+randomUUID().replaceAll("-","");
+ const admin=new Pool({connectionString:database}); await admin.query("CREATE SCHEMA "+schema);
+ const pool=new Pool({connectionString:database,options:"-c search_path="+schema,max:8});
+ let client:Awaited<ReturnType<typeof pool.connect>>;
+ t.after(async()=>{client?.release();await pool.end();await admin.query("DROP SCHEMA "+schema+" CASCADE");await admin.end();});
+ const store=new Store(pool),remote=new RemoteStore(pool);await store.init();await remote.init();await initRemoteConsumption(pool);
+ const request:MentionRequest={installationId:"31",repoId:"32",owner:"owner",repo:"repo",number:1,commentId:"33",sender:"user",senderId:"34",kind:"question",text:"where?",isPR:true};
+ const refs={base:"a".repeat(40),head:"b".repeat(40),sameRepository:true};
+ await store.accept("first",request);const id=(await pool.query("SELECT id FROM perry_mentions")).rows[0].id as string;
+ const job=await remote.enqueue(request,refs);const raw={answer:"## Perry answer\n\nfixture"};
+ await pool.query("UPDATE perry_remote_jobs SET result=$2::jsonb WHERE id=$1",[job,JSON.stringify(raw)]);
+ const token=mintRemoteReceipt(job,request,refs),assessment={refs,bodies:raw},signal=new AbortController().signal;
+ client=await pool.connect();
+ const save=(value:unknown=assessment,receipt:unknown=token,req=request)=>saveRemoteConsumption(client,id,req,value,receipt,signal);
+ await assert.rejects(save(assessment,{}),/Remote consumption/);
+ await assert.rejects(save({...assessment,bodies:{answer:"synthetic-private"}}),e=>e instanceof Error&&!e.message.includes("synthetic-private"));
+ await assert.rejects(save(assessment,token,{...request,repoId:"99"}));
+ await pool.query("UPDATE perry_remote_jobs SET cancelled=true WHERE id=$1",[job]);await assert.rejects(save());
+ await pool.query("UPDATE perry_remote_jobs SET cancelled=false WHERE id=$1",[job]);
+ await pool.query("UPDATE perry_mentions SET state='done' WHERE id=$1",[id]);await assert.rejects(save());
+ await pool.query("UPDATE perry_mentions SET state='pending' WHERE id=$1",[id]);
+ await pool.query("UPDATE perry_mentions SET result=$2::jsonb WHERE id=$1",[id,JSON.stringify(assessment)]);await assert.rejects(save());
+ await pool.query("UPDATE perry_mentions SET result=NULL WHERE id=$1",[id]);
+ await pool.query(`CREATE FUNCTION fail_consumption() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture'; END $$`);
+ await pool.query("CREATE TRIGGER fail_consumption BEFORE INSERT ON perry_remote_consumptions FOR EACH ROW EXECUTE FUNCTION fail_consumption()");
+ await assert.rejects(save());assert.equal((await pool.query("SELECT result FROM perry_mentions WHERE id=$1",[id])).rows[0].result,null);
+ await pool.query("DROP TRIGGER fail_consumption ON perry_remote_consumptions");
+ // Simulate a rollback transport failure; the session owner must discard this client.
+ const broken=new Proxy(client,{get(target,key){if(key==="query")return async(...args:unknown[])=>{if(args[0]==="ROLLBACK")throw new Error("fixture rollback failure");return (target.query as (...values:unknown[])=>Promise<unknown>).apply(target,args);};const value=Reflect.get(target,key,target);return typeof value==="function"?value.bind(target):value;}});
+ await assert.rejects(saveRemoteConsumption(broken,id,request,{...assessment,bodies:{answer:"wrong"}},token,signal),e=>e instanceof Error&&e.constructor.name==="RemoteConsumptionConnectionError");await client.query("ROLLBACK");
+ // The server commits but the acknowledgement is lost. A retry must be idempotent.
+ let lost=true;const uncertain=new Proxy(client,{get(target,key){if(key==="query")return async(...args:unknown[])=>{const result=await (target.query as (...values:unknown[])=>Promise<unknown>).apply(target,args);if(args[0]==="COMMIT"&&lost){lost=false;throw new Error("lost acknowledgement");}return result;};const value=Reflect.get(target,key,target);return typeof value==="function"?value.bind(target):value;}});
+ await assert.rejects(saveRemoteConsumption(uncertain,id,request,assessment,token,signal),/Remote consumption/);
+ assert.deepEqual((await pool.query("SELECT result FROM perry_mentions WHERE id=$1",[id])).rows[0].result,assessment);
+ await save();await save();
+ assert.deepEqual((await pool.query("SELECT result FROM perry_mentions WHERE id=$1",[id])).rows[0].result,assessment);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM perry_remote_consumptions WHERE mention_id=$1 AND remote_job_id=$2",[id,job])).rows[0].n,1);
+ const restarted=new Store(pool);assert.equal(await restarted.workOne(async(_request,task)=>{assert.deepEqual(await task.loadResult(),assessment);},{installationId:request.installationId,repoId:request.repoId}),true);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM perry_remote_consumptions WHERE mention_id=$1",[id])).rows[0].n,1);
+});
