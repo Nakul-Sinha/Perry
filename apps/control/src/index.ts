@@ -26,6 +26,7 @@ import { ReportStore } from "./report-store.ts";
 import { RetentionObservationStore } from "./retention-observation.ts";
 import { retentionPreview, RetentionPreviewError } from "./retention-preview.ts";
 import { AccessReconciliationStore } from "./access-reconciliation.ts";
+import { initRemoteConsumption } from "./remote-consumption.ts";
 import { retireQuestion } from "./retire-question.ts";
 
 function required(name: string) {
@@ -223,6 +224,7 @@ async function main() {
     const runners = runnerHandler(pairs, scope);
     const remote = new RemoteStore(pool);
     await remote.init();
+    await initRemoteConsumption(pool);
     let stopping = false;
     const shutdown = new AbortController();
     const jobs = remoteHandler(pairs,remote,github,scope,shutdown.signal);

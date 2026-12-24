@@ -6,6 +6,8 @@ import { parseAssessment, type CodeAssessment } from "@perry/review";
 import { RESULT_BYTES } from "./review-result.ts";
 import { assertRepositoryActive, LifecycleError, LifecycleStore, repositoryScope, withRepositoryAccess } from "./lifecycle-store.ts";
 import type { RunnerScope } from "./pairing-store.ts";
+import type { RemoteReceipt } from "./remote-receipt.ts";
+import { RemoteConsumptionConnectionError, saveRemoteConsumption } from "./remote-consumption.ts";
 import { ReportStore } from "./report-store.ts";
 import { decodeDisclosableAssessment } from "./report-disclosure.ts";
 import type { Refs } from "./worker.ts";
@@ -14,7 +16,7 @@ type Slot = "summary" | "findings" | "answer";
 export interface Job {
   readonly signal: AbortSignal;
   loadResult<T>(): Promise<T | null>;
-  saveResult<T>(result: T): Promise<void>;
+  saveResult<T>(result: T, receipt?: RemoteReceipt, operationSignal?: AbortSignal): Promise<void>;
   createProtectedReport?(refs: Refs, assessment: CodeAssessment): Promise<string | null>;
   getSlot(slot: Slot): Promise<string | null>;
   markCreating(slot: Slot): Promise<void>;
@@ -97,8 +99,10 @@ function createJob(client: PoolClient, id: string, scope: string, request: Menti
       const result = await client.query<{result: T | null}>("SELECT result FROM perry_mentions WHERE id = $1", [id]);
       return result.rows[0]!.result;
     },
-    async saveResult(value) {
-      signal.throwIfAborted();
+    async saveResult(value, receipt, operationSignal) {
+      const active = operationSignal ? AbortSignal.any([signal, operationSignal]) : signal;
+      active.throwIfAborted();
+      if (receipt) return saveRemoteConsumption(client, id, request, value, receipt, active);
       const json = JSON.stringify(value);
       if (!json || json === "null" || Buffer.byteLength(json) > RESULT_BYTES) throw new Error("Invalid stored result.");
       const saved = await client.query(`
@@ -275,7 +279,7 @@ export class Store {
                 } else await client.query("UPDATE perry_mentions SET state = 'done', completed_at = clock_timestamp() WHERE id = $1", [id]);
                 return true;
               } catch (error) {
-                if (signal.aborted) throw error;
+                if (signal.aborted || error instanceof RemoteConsumptionConnectionError) throw error;
                 if (row.attempts < maxAttempts) {
                   await client.query(`
                     UPDATE perry_mentions SET available_at = now() + $2 * interval '1 second' WHERE id = $1

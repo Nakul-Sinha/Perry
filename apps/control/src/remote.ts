@@ -7,6 +7,7 @@ import type { Bodies, Refs } from "./worker.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { REMOTE_BYTES } from "./review-result.ts";
 import { RUNNER_PROTOCOL_VERSION } from "@perry/review";
+import { attachRemoteReceipt, mintRemoteReceipt } from "./remote-receipt.ts";
 
 export async function awaitRemote(store: RemoteStore, request: MentionRequest, refs: Refs, signal: AbortSignal): Promise<Bodies> {
   const timeout = AbortSignal.timeout(20 * 60_000);
@@ -15,7 +16,7 @@ export async function awaitRemote(store: RemoteStore, request: MentionRequest, r
   try {
     while (!deadline.aborted) {
       const result = await store.result(id);
-      if (result) return result;
+      if (result) return attachRemoteReceipt(result, mintRemoteReceipt(id, request, refs));
       await sleep(1000, undefined, {signal:deadline});
     }
     throw new Error("Remote assessment expired.");
