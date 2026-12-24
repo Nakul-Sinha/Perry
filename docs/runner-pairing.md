@@ -51,6 +51,8 @@ Use repeated `--source` flags with `--test` for the [committed multi-file profil
 
 Two control workers can process different PRs. Each PR retains its publication lock. Jobs have a 20-minute deadline, and leased work must renew every 15 seconds. A 90-second missed renewal makes the attempt stale. On a transient result-upload failure, the runner retries the same stored result within the attempt. Source or lease changes fence its result before publication.
 
+A retry reuses a remote job only when the entire stored request and same-repository fact still match. If either differs for the same comment and commits, Perry refuses the conflicting job rather than publishing another request's result. This can happen after metadata changes or when a previously unknown same-repository fact becomes known. Perry publishes a provisional failed review or a source-assessment failure answer. A fresh mention creates a new request; the original remote job and its completion receipt remain available for recovery. If it is still pending, a runner can claim it and incur provider usage. This check does not establish consumption or permit deletion of remote result receipts.
+
 A stopped runner leaves work available until its deadline. Restart it with the same identity to continue polling. The service marks an expired assessment incomplete. Request a fresh review to try again. Shutdown aborts the active child and leaves the durable job available for recovery.
 
 ## Revoke an identity
