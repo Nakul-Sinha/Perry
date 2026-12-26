@@ -21,6 +21,7 @@
     "review:fixture": "pnpm build:review && node tools/fixtures/review.ts",
     "check:model": "pnpm build:review && node tools/compatibility/model-live.ts",
     "check:baseline": "pnpm build:review && node tools/evaluation/static-baseline.ts",
+    "check:reports": "pnpm --silent --filter @perry/review build && node tools/evaluation/score-reports.ts",
     "dev:control": "pnpm --filter @perry/control dev",
     "dev:runner": "pnpm --filter @perry/runner dev"
   },
