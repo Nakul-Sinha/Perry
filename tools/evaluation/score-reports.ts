@@ -3,6 +3,7 @@ import {basename, dirname, join, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {MAX_ASSESSMENT_BYTES, parseAssessment, renderAssessment} from "../../packages/review/dist/index.js";
 import {comparisonExpectations} from "../fixtures/expectations.ts";
+import {prepareFixture} from "../fixtures/repository.ts";
 import {assessCase, summarize, type CaseResult} from "./static-baseline.ts";
 
 const manifestLimit = 64 * 1024;
@@ -52,7 +53,7 @@ function readBounded(path:string, limit:number): {text:string; size:number} {
   } finally {closeSync(fd);}
 }
 
-function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]} {
+function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]; snapshotRefsMatch:(boolean | null)[]; changedPathsMatch:(boolean | null)[]} {
   const manifestPath = resolve(paths);
   const root = realpathSync(dirname(manifestPath));
   const manifest = readBounded(manifestPath,manifestLimit).text;
@@ -67,8 +68,9 @@ function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]} {
       || !filename.test(item.file) || item.file === "." || item.file === ".." || basename(item.file) !== item.file) throw new Error();
     seen.add(item.name); files.add(item.file); chosen.set(item.name,item.file);
   }
-  const cases:CaseResult[] = [], statuses:string[] = [];
+  const cases:CaseResult[] = [], statuses:string[] = [], snapshotRefsMatch:(boolean | null)[] = [], changedPathsMatch:(boolean | null)[] = [];
   let total = 0;
+  const deadline = performance.now() + 300_000;
   for (const expected of comparisonExpectations) {
     const file = chosen.get(expected.name);
     if (!file) continue;
@@ -81,33 +83,56 @@ function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]} {
       if (!uniqueKeys(loaded.text) || !record(artifact) || !Object.hasOwn(artifact,"assessment")) throw new Error();
       const assessment = parseAssessment(artifact.assessment);
       if (assessment.status !== "completed" && assessment.status !== "partial") {
-        statuses.push("invalid"); cases.push(assessCase(expected,"","Assessment was not complete."));
+        statuses.push("invalid"); snapshotRefsMatch.push(null); changedPathsMatch.push(null);
+        cases.push(assessCase(expected,"","Assessment was not complete."));
+        continue;
+      }
+      // Reconstruct only fixed local fixture inputs. Matching refs establish
+      // consistency with that fixture, not that the submitted report is honest.
+      const fixture = prepareFixture(expected.name, {deadline});
+      let matches: boolean;
+      try {
+        const snapshot = assessment.snapshot;
+        matches = snapshot !== null && snapshot.base === fixture.base && snapshot.head === fixture.head
+          && snapshot.merge_base === fixture.base;
+      } finally {fixture.dispose();}
+      if (!matches) {
+        statuses.push("invalid"); snapshotRefsMatch.push(false); changedPathsMatch.push(null);
+        cases.push(assessCase(expected,"","Assessment snapshot did not match the fixture."));
+        continue;
+      }
+      try {
+        parseAssessment(artifact.assessment, {base:fixture.base, head:fixture.head,
+          merge_base:fixture.base, changedPaths:fixture.changedPaths});
+      } catch {
+        statuses.push("invalid"); snapshotRefsMatch.push(true); changedPathsMatch.push(false);
+        cases.push(assessCase(expected,"","Assessment inventory did not match the fixture."));
         continue;
       }
       const rendered = renderAssessment(assessment);
       const scored = assessCase(expected,rendered.summary + "\n\n---\n\n" + rendered.findings);
-      if (scored.error) {statuses.push("invalid"); cases.push(scored); continue;}
+      if (scored.error) {statuses.push("invalid"); snapshotRefsMatch.push(true); changedPathsMatch.push(true); cases.push(scored); continue;}
       if (assessment.status === "partial") {
         // A supported hit remains an observation, but incomplete coverage cannot establish a miss or a false-clean result.
         scored.error = "Assessment was partial.";
         scored.missedRoots = 0; scored.falseFindings = []; scored.cleanFalseBlock = false; scored.gapDisclosed = null;
-        statuses.push("partial"); cases.push(scored); continue;
+        statuses.push("partial"); snapshotRefsMatch.push(true); changedPathsMatch.push(true); cases.push(scored); continue;
       }
-      statuses.push("scored"); cases.push(scored);
+      statuses.push("scored"); snapshotRefsMatch.push(true); changedPathsMatch.push(true); cases.push(scored);
     } catch {
-      statuses.push("invalid"); cases.push(assessCase(expected,"","Assessment was unavailable or invalid."));
+      statuses.push("invalid"); snapshotRefsMatch.push(null); changedPathsMatch.push(null); cases.push(assessCase(expected,"","Assessment was unavailable or invalid."));
     }
   }
-  return {cases,statuses};
+  return {cases,statuses,snapshotRefsMatch,changedPathsMatch};
 }
 
 export function main(args:string[]): number {
   if (args.length !== 1) {console.error(invalid); return 2;}
   try {
-    const {cases,statuses} = evaluate(args[0]!);
+    const {cases,statuses,snapshotRefsMatch,changedPathsMatch} = evaluate(args[0]!);
     const totals = summarize(cases);
     const output = {
-      version:1, mode:"offline-development", selection:cases.length === comparisonExpectations.length ? "all" : "subset",
+      version:2, mode:"offline-development", selection:cases.length === comparisonExpectations.length ? "all" : "subset",
       caseMappingVerified:false, modelParticipationVerified:false,
       totals:{selectedCases:totals.comparisons, scoredCases:totals.completedComparisons,
         defectCases:totals.defectCases, cleanCases:totals.cleanCases, gapCases:totals.gapCases,
@@ -122,7 +147,7 @@ export function main(args:string[]): number {
         partialCases:statuses.filter(status => status === "partial").length,
         invalidCases:statuses.filter(status => status === "invalid").length,
         unevaluatedCases:totals.evaluationErrors},
-      cases:cases.map((item,index) => ({case:index + 1, name:item.name, status:statuses[index], matchedRootProxies:item.detectedRoots,
+      cases:cases.map((item,index) => ({case:index + 1, name:item.name, status:statuses[index], snapshotRefsMatch:snapshotRefsMatch[index], changedPathsMatch:changedPathsMatch[index], matchedRootProxies:item.detectedRoots,
         missedRootProxies:item.missedRoots, unmatchedFindingProxies:item.falseFindings.length,
         duplicateFindings:item.duplicateFindings, unscoredGapFindings:item.unscoredGapFindings.length,
         cleanFalseBlockProxy:item.cleanFalseBlock, gapDisclosed:item.gapDisclosed})),
