@@ -26,3 +26,21 @@ pnpm --silent check:reports /path/to/private-evaluation/manifest.json
 Version 2 of the scorer output checks artifacts more strictly than version 1. The scorer rebuilds each selected synthetic fixture in a temporary local Git repository, checks the artifact's claimed base, head, merge base and changed path set against that reconstruction, validates the structured assessment, and renders its own report before applying the existing fixture-label regular expressions. It pins SHA-1 Git object format and limits reconstruction to five minutes for the selected set; missing Git, a timeout or a mismatch leaves the affected case invalid. Older artifacts can stop matching if fixture definitions change. It emits case names, bounded counts and statuses, not report text or file paths. `scored` means the assessment declared complete coverage; `partial` can show a matched finding but cannot establish a miss or a clean pass. Invalid, failed, canceled or unassessed artifacts are unevaluated. Invalid input or invalid assessments return a nonzero exit status; a valid partial assessment does not.
 
 Matched and missed roots, unmatched findings and clean false blocks are heuristic proxies for the selected synthetic cases. Labels describe at most one known root per case, and unmatched findings require independent adjudication. Matching revisions and changed paths do not prove that the supplied artifact actually analyzed those files; a caller can fabricate the claims. The path-set check does not verify change statuses or rename metadata. A claimed backend does not prove model participation. Do not use these counts to claim general recall, frontier-model parity, or release readiness. The held-out dataset and human quality checks remain in issue #13.
+
+## Register local snapshot cases
+
+A separate source-only registry can record explicitly selected local Git comparisons without calling a model or including adjudication labels. Choose a private output directory outside every reviewed repository. Prepare a UTF-8 input manifest with an opaque ID, `dev` or `holdout` split, repository path relative to one approved root, and full base and head commit IDs:
+
+```json
+{"version":1,"cases":[{"id":"case_001","split":"dev","repo":"project","base":"1111111111111111111111111111111111111111","head":"2222222222222222222222222222222222222222"}]}
+```
+
+Replace the example IDs with real commits and run:
+
+```sh
+pnpm --silent freeze:cases /path/to/approved-root /path/to/private/input.json /path/to/private/registry.json
+```
+
+The command validates the local repository root, distinct pinned commits, unique merge base and bounded changed-path inventory. It records normalized commits, tree IDs and change metadata; it rejects duplicate IDs, duplicate comparison commits or tree pairs, and a head tree reused across splits. A registry must use a single Git object format so its tree IDs can be compared. It rejects extra fields, including labels or fixes. It does not run the reviewer or contact a provider. Git validation has a 20-minute abort deadline and per-command timeouts; slower collections may require smaller manifests. Duplicate and split checks apply only within one manifest, so separately generated registries are not automatically cross-checked. The output is created without replacing an existing file, and the console reports only a case count. The registry itself includes repository-relative paths and filenames and must remain private. The output file uses restrictive permissions where supported; on Windows, protect its parent directory with appropriate access controls.
+
+The repository and its Git metadata must be trusted local inputs and remain unchanged during the operation. The checks reject symlinked path components, Git worktree indirection and common object alternates, but do not provide an operating-system sandbox or prevent concurrent replacement and all Git metadata indirection. Output must be outside every selected repository. Git objects may later be pruned or the registry edited; revalidate before use. Identical trees are only one leakage signal: overlapping files, related history, future fixes and labels embedded in source may still exist. This registry is not a sealed holdout, a labeled benchmark, or proof that any model ran. Independent labeling and quality acceptance remain open in issue #13.
