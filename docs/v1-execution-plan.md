@@ -182,4 +182,8 @@ Current protected-report checkout: `~/.codex/worktrees/perry-protected-reports/P
 
 Keep heavy checks serial on this Windows device: Node 24.22.3, pnpm 12.18.0, `GOMAXPROCS=2`, local test concurrency one and workspace build concurrency one. Runtime TypeScript 6 analysis must never shadow the explicit workspace TypeScript 7 build compiler. Logs are outside the repository under `work/`.
 
+Local Git fixture verification merged in [#55](https://github.com/Nakul-Sinha/Perry/pull/55) at `8042207` after independent audit and current-head CI. It verifies fixture identities and changed paths, not that a model ran or that labels cannot leak.
+
+The active checkout is `~/.codex/worktrees/perry-evaluation-cases/Perry`, branch `codex/freeze-evaluation-cases`. It registers source-only cases from trusted local Git repositories and checks duplicate comparisons and cross-split head trees within a single registry. It does not seal holdouts or contact a provider. Human quality acceptance remains in issue #13. Independent audit and current-head CI remain required before merge.
+
 The active disposable PostgreSQL fixture and temp root are recorded in `work/active-fixture.json`. The verified active data is on local G, on loopback port 56134; the prior stopped C copy is retained. Use that record's `activeData` with the existing native `pg_ctl` when stopping or starting the fixture, and its `temp` for `TEMP`/`TMP`. Stop only this fixture when pausing. Owner acceptance remains in issues #5, #6, #7, #13 and #21. V1 is not complete.

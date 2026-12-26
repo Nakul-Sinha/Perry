@@ -22,6 +22,7 @@
     "check:model": "pnpm build:review && node tools/compatibility/model-live.ts",
     "check:baseline": "pnpm build:review && node tools/evaluation/static-baseline.ts",
     "check:reports": "pnpm --silent --filter @perry/review build && node tools/evaluation/score-reports.ts",
+    "freeze:cases": "node tools/evaluation/freeze-cases.ts",
     "dev:control": "pnpm --filter @perry/control dev",
     "dev:runner": "pnpm --filter @perry/runner dev"
   },
