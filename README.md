@@ -60,7 +60,7 @@ Use a trusted local repository root with complete history. The preview reads up 
 
 The same bounded importer scan can detect a [deleted module still used by an unchanged consumer](docs/deleted-provider-review.md), citing the surviving head import. Unknown source and already-broken baseline bindings cannot establish that finding.
 
-Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic comparisons. The [baseline guide](docs/static-baseline.md) explains the labels and how to inspect individual misses.
+Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic comparisons. The [baseline guide](docs/static-baseline.md) explains the labels and how to inspect individual misses. The [offline evaluation guide](docs/evaluation.md) also covers scoring saved structured fixture reports as development proxies.
 
 Package summaries describe dependency additions, removals and numeric version changes. Custom URLs and local dependency locations are withheld from those summaries.
 

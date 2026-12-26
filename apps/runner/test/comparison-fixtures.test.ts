@@ -12,6 +12,16 @@ test("every starter comparison has one expectation outside the reviewed reposito
   assert.deepEqual(cases.map(item => item.name).sort(), Object.keys(comparisons).sort());
 });
 
+test("fixture can emit a structured pinned assessment", () => {
+  const output = execFileSync(process.execPath, [fixture, "empty-cart", "--json"], {
+    encoding: "utf8", timeout: 60_000, windowsHide: true,
+  });
+  const value = JSON.parse(output);
+  assert.equal(value.assessment.provenance.backend, "static");
+  assert.match(value.assessment.snapshot.head, /^[a-f0-9]{40}$/);
+  assert.ok(["partial", "completed"].includes(value.assessment.status));
+});
+
 for (const { name, finding, location, knownMiss, limitation } of cases) {
   test("Git comparison: " + name, () => {
     const output = execFileSync(process.execPath, [fixture, name], {

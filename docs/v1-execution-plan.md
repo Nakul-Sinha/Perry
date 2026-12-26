@@ -112,6 +112,8 @@ The owner release checklist is open in issue #21. Add newly discovered human req
 
 ## Current handoff
 
+Remote retention design and fixture isolation merged in [#53](https://github.com/Nakul-Sinha/Perry/pull/53) at `b23fd04` after final-head CI. The offline evaluation checkout is `~/.codex/worktrees/perry-retention-controls/Perry`, branch `codex/remote-retention-controls`. It scores saved structured development fixtures without provider calls; partial cases remain incomplete and case mapping is unverified. The adjudicated holdout and live model acceptance remain open in issues #5, #7 and #13.
+
 Remote result consumption merged in [#52](https://github.com/Nakul-Sinha/Perry/pull/52) at `00a7f78` after audit and final-head CI. The [remote receipt retention design](remote-receipt-retention.md) outlines a future versioned protocol and its unresolved safety gates. No remote job conversion or retry expiry is enabled.
 
 Remote identity validation merged in [#51](https://github.com/Nakul-Sinha/Perry/pull/51) at `30d0d6e` after audit and final-head build and sandbox CI. The remote-consumption checkout is `~/.codex/worktrees/perry-remote-receipts/Perry`, branch `codex/record-remote-receipts`. It binds verified completed remote jobs to new saved mention results atomically. Existing unbound results, provider failures and remote retry receipts remain unchanged; this does not authorize remote job deletion.

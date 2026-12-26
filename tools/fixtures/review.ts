@@ -11,10 +11,13 @@ if (scenario === "--list" && process.argv.length === 3) {
   console.log(names.join("\n"));
   process.exit(0);
 }
-const modelArgs = process.argv.slice(3);
+const options = process.argv.slice(3);
+const json = options.includes("--json");
+const modelArgs = options.filter(option => option !== "--json");
 const modelFlags = ["--anthropic-model", "--openai-model", "--opencode-chat-model", "--claude-cli-model"];
-if (!names.includes(scenario) || (modelArgs.length && (modelArgs.length !== 2 || !modelFlags.includes(modelArgs[0]!) || !modelArgs[1]))) {
-  console.error("Usage: pnpm review:fixture [case] [--anthropic-model | --openai-model | --opencode-chat-model | --claude-cli-model MODEL_ID]. Use --list to see case names.");
+if (!names.includes(scenario) || options.filter(option => option === "--json").length > 1
+  || (modelArgs.length && (modelArgs.length !== 2 || !modelFlags.includes(modelArgs[0]!) || !modelArgs[1]))) {
+  console.error("Usage: pnpm review:fixture [case] [--anthropic-model | --openai-model | --opencode-chat-model | --claude-cli-model MODEL_ID] [--json]. Use --list to see case names.");
   process.exit(2);
 }
 
@@ -81,7 +84,7 @@ try {
     writeFileSync(join(dir, "package.json"), manifest({ check: "node --check index.mjs" }));
     writeFileSync(join(dir, "index.mjs"), "export const total = 3;\n");
   }
-  const proc = spawnSync(process.execPath, [cli, "review", "--repo", dir, "--base", base, "--head", head, ...modelArgs], {
+  const proc = spawnSync(process.execPath, [cli, "review", "--repo", dir, "--base", base, "--head", head, ...modelArgs, ...(json ? ["--json"] : [])], {
     stdio: "inherit", windowsHide: true,
   });
   process.exitCode = proc.status ?? 1;
