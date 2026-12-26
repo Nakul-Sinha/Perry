@@ -32,7 +32,7 @@ test("operator acknowledges only the inspected access signal revision", {skip:!d
   const port = (listener.address() as AddressInfo).port; await new Promise<void>(resolve => listener.close(() => resolve()));
   const entry = fileURLToPath(new URL("../src/index.ts",import.meta.url));
   const env = {PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,DATABASE_URL:url.href,
-    PERRY_INSTALLATION_ID:"101",PERRY_REPOSITORY_ID:"202",PERRY_PORT:String(port),PERRY_WEBHOOK_SECRET:"fixture",
+    PERRY_INSTALLATION_ID:"903101",PERRY_REPOSITORY_ID:"903202",PERRY_PORT:String(port),PERRY_WEBHOOK_SECRET:"fixture",
     PERRY_CACHE_DIR:root,PERRY_APP_KEY_FILE:pem,PERRY_APP_ID:"1",PERRY_BOT_ID:"2"};
   const run = promisify(execFile);
   const command = (...args:string[]) => run(process.execPath,[entry,...args],{env,windowsHide:true});
@@ -48,7 +48,7 @@ test("operator acknowledges only the inspected access signal revision", {skip:!d
     await Promise.race([once(child.stdout!,"data"),closed.then(() => {throw new Error("Control failed to start: " + stderr);})]);
     return {child,closed};
   }
-  const body = JSON.stringify({action:"removed",installation:{id:101},repositories_removed:[{id:202}],repositories_added:[]});
+  const body = JSON.stringify({action:"removed",installation:{id:903101},repositories_removed:[{id:903202}],repositories_added:[]});
   const signature = createHmac("sha256","fixture").update(body).digest("hex");
   async function send() {
     return fetch("http://127.0.0.1:" + port + "/webhooks/github",{method:"POST",body,headers:{"x-github-event":"installation_repositories",
@@ -63,13 +63,13 @@ test("operator acknowledges only the inspected access signal revision", {skip:!d
   assert.equal(await revision(),second);
   service.child.kill(); await service.closed;
   const neighbor = new AccessReconciliationStore(pool); await neighbor.init();
-  await neighbor.mark({installationId:"101",repoId:"203"});
+  await neighbor.mark({installationId:"903101",repoId:"903203"});
   await command("--suspend");
   await assert.rejects(command("--acknowledge-access",first));
   await assert.rejects(command("--acknowledge-access",randomUUID()));
   assert.equal(await revision(),second);
   await command("--acknowledge-access",second);
-  assert.equal(await neighbor.status({installationId:"101",repoId:"203"}),true);
+  assert.equal(await neighbor.status({installationId:"903101",repoId:"903203"}),true);
   await assert.rejects(command("--acknowledge-access",second));
   await assert.rejects(command("--issue-pairing",join(root,"code")));
   await command("--resume");
