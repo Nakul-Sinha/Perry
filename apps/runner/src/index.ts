@@ -11,6 +11,7 @@ import { collectTestEvidence } from "./test-evidence.ts";
 import { collectSourceSetEvidence } from "./source-set-evidence.ts";
 import { validateSourceSet } from "./source-set.ts";
 import { collectContext } from "./model-context.ts";
+import { collectChangedPeers } from "./changed-peers.ts";
 import { investigate, selectModel } from "./model-review.ts";
 import { answerQuestion } from "./answer.ts";
 import { runPairCommand } from "./pair-cli.ts";
@@ -145,40 +146,58 @@ async function run(args: string[]) {
     checks = runtime?.checks ?? [];
     if (runtime && !checks.length) limitations.push(...runtime.notes);
     if (selection && policy.policy) {
-      const context = await collectContext(snapshot, policy.policy, stopped.signal);
-      policyGap ||= context.materialGap;
-      const reviewed = await investigate(context.files, selection.connect(selection.model), checksRun, imports.findings, context.addedProof, context.history, context.renamedProof);
-      stopped.signal.throwIfAborted();
+      const notes = new Set<string>();
       limitations[0] = "Local preview with bounded source and no live GitHub prerequisites.";
-      limitations.push("Requested " + selection.label + " model: " + selection.model + ".", ...context.limitations,
-        ...reviewed.limitations, ...(selection.metadata?.() ?? []));
-      for (const finding of reviewed.findings) {
-        const confirmed = imports.findings.find(issue => issue.id === finding.id);
-        if (confirmed) {
-          confirmed.verifiedProvider = finding.evidence;
+      const call = selection.connect(selection.model);
+      for (let offset = 0; offset < 12; offset += 6) {
+        const context = await collectContext(snapshot, policy.policy, stopped.signal, offset);
+        policyGap ||= context.materialGap;
+        const selectedPaths = new Set(context.files.filter(file => file.changed).map(file => file.path));
+        const needsPeers = context.materialGap || snapshot.changes.some(change => !selectedPaths.has(change.path));
+        const peers = needsPeers ? await collectChangedPeers(snapshot, context.files, stopped.signal) : undefined;
+        if (peers && !peers.proof) {
+          policyGap = true;
+          for (const note of [...context.limitations, ...peers.limitations]) notes.add(note);
+          if (!context.hasMoreChanged) break;
+          if (offset === 6) notes.add("Some changed paths exceeded the two-batch model review limit.");
           continue;
         }
-        if (!findings.some(other => other.evidence.path === finding.evidence.path
-          && other.evidence.line === finding.evidence.line && other.title === finding.title)) {
-          findings.push(finding);
-        }
-      }
-      if (reviewed.coveredPaths.length || reviewed.findings.length) {
-        const changes = snapshot.changes;
-        const seen = new Set(reviewed.coveredPaths.filter(path => {
-          const matching = changes.filter(change => change.path === path);
-          const change = matching[0];
-          return !context.materialGap && matching.length === 1 && !change?.copied
-            && (change?.status === "added" || (change?.status === "modified" && !change.previousPath));
-        }));
-        for (const entry of coverage) {
-          if (entry.disposition === "incomplete" && entry.reason === "Outside the package manifest checks." && seen.has(entry.path)) {
-            entry.disposition = "checked";
-            entry.reason = "Included in the bounded model investigation.";
+        const reviewed = await investigate(context.files, call, checksRun, imports.findings, context.addedProof, context.history, context.renamedProof,
+          peers?.proof ? {snapshot, proof:peers.proof} : undefined);
+        stopped.signal.throwIfAborted();
+        for (const note of [...context.limitations, ...reviewed.limitations]) notes.add(note);
+        const modelFindings = reviewed.findings;
+        for (const finding of modelFindings) {
+          const confirmed = imports.findings.find(issue => issue.id === finding.id);
+          if (confirmed) {
+            confirmed.verifiedProvider = finding.evidence;
+            continue;
+          }
+          if (!findings.some(other => other.evidence.path === finding.evidence.path
+            && other.evidence.line === finding.evidence.line && other.title === finding.title)) {
+            findings.push(finding);
           }
         }
-        if (seen.size || reviewed.findings.length) assessment = "partial";
+        if (reviewed.coveredPaths.length || modelFindings.length) {
+          const changes = snapshot.changes;
+          const seen = new Set(reviewed.coveredPaths.filter(path => {
+            const matching = changes.filter(change => change.path === path);
+            const change = matching[0];
+            return !context.materialGap && matching.length === 1 && !change?.copied
+              && (change?.status === "added" || (change?.status === "modified" && !change.previousPath));
+          }));
+          for (const entry of coverage) {
+            if (entry.disposition === "incomplete" && entry.reason === "Outside the package manifest checks." && seen.has(entry.path)) {
+              entry.disposition = "checked";
+              entry.reason = "Included in the bounded model investigation.";
+            }
+          }
+          if (seen.size || modelFindings.length) assessment = "partial";
+        }
+        if (!context.hasMoreChanged) break;
+        if (offset === 6) notes.add("Some changed paths exceeded the two-batch model review limit.");
       }
+      limitations.push("Requested " + selection.label + " model: " + selection.model + ".", ...notes, ...(selection.metadata?.() ?? []));
     }
     input = {
       snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: policyGap || (!!runtime && !checks.length)},
