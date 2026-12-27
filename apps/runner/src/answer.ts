@@ -33,34 +33,50 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   const historical = historicalQuestion(question);
   const terms = [...new Set(question.toLowerCase().match(/[a-z0-9_$][a-z0-9_$.-]*/g) ?? [])]
     .map(term => term.replace(/[.-]+$/, "")).filter(term => term.length > 1 && !stop.has(term)).slice(0, 12);
-  if (!terms.length || (!snapshot.listPaths && !historical)) return unable;
+  if (!terms.length) return unable;
   let paths: {path: string; ref: Revision}[] = [];
+  const contextNotes: string[] = [];
   try {
-    paths = (await snapshot.listPaths?.("head") ?? []).filter(path => questionPath(path, policy) && !containsSensitiveText(path)
+    if (!snapshot.listPaths) throw new Error("Repository inventory unavailable.");
+    paths = (await snapshot.listPaths("head")).filter(path => questionPath(path, policy) && !containsSensitiveText(path)
       && !(policy && isPlanningPath(path, policy))).map(path => ({path, ref: "head" as Revision}));
-    if (policy) paths.push(...(await snapshot.listPaths?.("base") ?? []).filter(path => isPlanningPath(path, policy)
+    if (policy) paths.push(...(await snapshot.listPaths("base")).filter(path => isPlanningPath(path, policy)
       && !containsSensitiveText(path)).map(path => ({path, ref: "base" as Revision})));
   } catch {
     signal?.throwIfAborted();
-    if (!historical) return unable;
+    contextNotes.push("Some repository paths could not be listed for the question.");
+    if (!historical) return unable + "\n\n" + contextNotes[0];
   }
   const changed = new Set(snapshot.changes.map(change => change.path));
   const priority = (path: string) => (changed.has(path) ? 2 : 0) + (terms.some(term => path.toLowerCase().includes(term)) ? 4 : 0);
   paths.sort((a, b) => priority(b.path) - priority(a.path) || a.path.localeCompare(b.path));
   const hits: Excerpt[] = [];
   const source: {path: string; text: string}[] = [];
-  const contextNotes: string[] = [];
+  const note = (message: string) => { if (!contextNotes.includes(message)) contextNotes.push(message); };
+  if (paths.length > 80) contextNotes.push("Some eligible repository files were not inspected because the question path limit was reached.");
   let budget = 384 * 1024;
   for (const {path, ref} of paths.slice(0, 80)) {
     signal?.throwIfAborted();
-    if (budget <= 0) break;
+    if (budget <= 0) {
+      note("Some eligible repository files were not inspected because the question byte limit was reached.");
+      break;
+    }
     const blob = await snapshot.read(ref, path);
     signal?.throwIfAborted();
-    if (blob.kind !== "text") continue;
+    if (blob.kind !== "text") {
+      note("Some eligible repository files were unavailable or omitted from question context.");
+      continue;
+    }
     const size = Buffer.byteLength(blob.text);
     budget -= size;
-    if (budget < 0) break;
-    if (size > 24 * 1024 || sensitive(blob.text)) continue;
+    if (budget < 0) {
+      note("Some eligible repository files were not inspected because the question byte limit was reached.");
+      break;
+    }
+    if (size > 24 * 1024 || sensitive(blob.text)) {
+      note("Some eligible repository files were unavailable or omitted from question context.");
+      continue;
+    }
     if (ref === "head" && compilerSourcePath(path)) source.push({path, text: blob.text});
     let best: Excerpt | undefined;
     const lines = blob.text.split(/\r?\n/);
@@ -118,6 +134,8 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     [...snapshot.changes.flatMap(change => [change.previousPath ?? change.path, change.path]), ...paths.filter(item => item.ref === "head").map(item => item.path)]
       .filter(historyPath).sort((a, b) => priority(b) - priority(a) || a.localeCompare(b)), signal) : undefined;
   if (history) contextNotes.push(...history.limitations);
+  if (hits.length) note("Question context uses short excerpts and may omit relevant source.");
+  if (hits.length > 5) note("Some matching excerpts were omitted because the question excerpt limit was reached.");
   let contextNote = contextNotes.length ? "\n\n" + [...new Set(contextNotes)].join("\n\n") : "";
   const excerpts = hits.sort((a, b) => b.score - a.score).slice(0, 5);
   if (!excerpts.length && !history?.excerpts.length) return unable + contextNote;
@@ -129,8 +147,9 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
       const request = payloadWithHistory({question, excerpts, contextLimitations: contextNotes}, history);
       contextNotes.push(...request.limitations);
       contextNote = "\n\n" + [...new Set(contextNotes)].join("\n\n");
-      if (Buffer.byteLength(request.payload) > 96 * 1024) return unable + contextNote;
-      const raw = await connect(model)("question", request.payload);
+      const payload = JSON.stringify({...JSON.parse(request.payload), contextLimitations: [...new Set(contextNotes)]});
+      if (Buffer.byteLength(payload) > 96 * 1024) return unable + contextNote;
+      const raw = await connect(model)("question", payload);
       signal?.throwIfAborted();
       if (Buffer.byteLength(raw) > 8000) return unable + contextNote;
       const reply = JSON.parse(raw);
