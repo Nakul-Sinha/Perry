@@ -1,17 +1,18 @@
 # Grounded source summaries
 
-The local review summary can describe matched top-level `.mjs` function declarations and named `const` arrows or function expressions. It compares actual merge-base and head syntax without a model call. For example:
+The local review summary can describe matched top-level `.mjs` and `.js` function declarations and named `const` arrows or function expressions. It compares actual merge-base and head syntax without a model call. For example:
 
 ```text
 Changed handleRequest in handler.mjs from sync to async.
 Changed handleRequest in handler.mjs parameter count from 1 to 2.
+Changed declaration of handleRequest in handler.js from sync to async.
 ```
 
 These are declaration facts. They do not establish changed return types, application intent, runtime reachability, a refactor or a bug. Body-only changes produce no invented signature fact. Existing dependency summaries continue to describe numeric package versions separately.
 
 ## Scope and limits
 
-The source must be a unique modified same-path `.mjs` entry at the pinned revisions. Added, removed, copied, renamed and type-changed files do not supply this baseline. The profile matches ASCII binding names up to 96 characters and simple identifier parameters. Default exports, generators, nested functions, class methods, uncertain bindings and unsupported syntax remain explicit gaps. Direct `eval`, including an escaped spelling, keeps bindings uncertain without evaluating its input.
+The source must be a unique modified same-path `.mjs` or `.js` entry at the pinned revisions. Added, removed, copied, renamed and type-changed files do not supply this baseline. The profile matches ASCII binding names up to 96 characters and simple identifier parameters. The `.js` parser uses a module grammar solely as a syntax profile; it does not determine whether the application runs the file as a module. Script-only syntax is withheld, and potential global or dynamic scope interactions suppress uncertain `.js` facts. Default exports, generators, nested functions, class methods, uncertain bindings and unsupported syntax remain explicit gaps. Direct `eval`, including an escaped spelling, keeps bindings uncertain without evaluating its input.
 
 Generated and sensitive paths or source are withheld before publishing facts. Decoded identifiers are checked again at final output. A bounded syntax scan withholds uncertain bindings written through assignments, updates or loops, including nested expressions. It makes no execution-order or scope inference. Rejected text never appears in diagnostics.
 
