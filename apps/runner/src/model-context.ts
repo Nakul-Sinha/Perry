@@ -128,29 +128,33 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   const textCache = new Map<string, string | null>();
   let planningGap = false;
   let compilerGap = false;
+  let sourceGap = false;
   let remaining = 48 * 1024;
   async function read(ref: Revision, path: string): Promise<string | null> {
     signal?.throwIfAborted();
-    if (sensitive.test(path)) {limitations.add("Some source paths were withheld by the sensitive-content filter."); return null;}
+    if (sensitive.test(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return null;}
     const key = ref + ":" + path;
     if (textCache.has(key)) return textCache.get(key)!;
     let text: string | null = null;
     try {
       const blob = await snapshot.read(ref, path);
       signal?.throwIfAborted();
-      if (blob.kind !== "text") limitations.add("Some source context was unavailable at its pinned revision.");
+      if (blob.kind !== "text") {sourceGap = true; limitations.add("Some source context was unavailable at its pinned revision.");}
       else if (Buffer.byteLength(blob.text) > 12 * 1024 || sensitive.test(blob.text)) {
+        sourceGap = true;
         limitations.add("Some source was withheld by the size or sensitive-content filter.");
       } else text = blob.text;
-    } catch { signal?.throwIfAborted(); limitations.add("Some source context was unavailable at its pinned revision."); }
+    } catch { signal?.throwIfAborted(); sourceGap = true; limitations.add("Some source context was unavailable at its pinned revision."); }
     textCache.set(key, text);
     return text;
   }
   async function add(ref: Revision, path: string, changed: boolean) {
     const key = ref + ":" + path;
-    if (paths.has(key) || excluded.test(path) || sensitive.test(path) || !(code.test(path) || planningPath(path))) return;
+    if (paths.has(key) || excluded.test(path) || !(code.test(path) || planningPath(path))) return;
+    if (sensitive.test(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return;}
     paths.add(key);
     if (files.length >= 24 || remaining <= 0) {
+      sourceGap = true;
       limitations.add("Some files exceeded the model context budget.");
       return;
     }
@@ -158,6 +162,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     if (text === null) return;
     const size = Buffer.byteLength(text);
     if (size > remaining) {
+      sourceGap = true;
       limitations.add("Some files exceeded the model context budget.");
       return;
     }
@@ -167,7 +172,11 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
 
   const changedPaths = new Set(snapshot.changes.map(change => change.path));
   const interesting = snapshot.changes.filter(change => code.test(change.path) && !excluded.test(change.path) && !sensitive.test(change.path));
-  if (interesting.length > 6) limitations.add("Some changed paths exceeded the six-path context limit.");
+  if (snapshot.changes.some(change => code.test(change.path) && !excluded.test(change.path) && sensitive.test(change.path))) {
+    sourceGap = true;
+    limitations.add("Some source paths were withheld by the sensitive-content filter.");
+  }
+  if (interesting.length > 6) {sourceGap = true; limitations.add("Some changed paths exceeded the six-path context limit.");}
   for (const change of interesting.slice(0, 6)) {
     if (change.status !== "deleted") await add("head", change.path, true);
     if (change.status !== "added" || change.previousPath) await add("merge_base", change.previousPath ?? change.path, true);
@@ -185,11 +194,21 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
       await add("base", path, false);
       if (!files.some(file => file.ref === "base" && file.path === path)) planningGap = true;
     }
-    const head = new Set((await snapshot.listPaths("head")).filter(path => code.test(path) && !excluded.test(path) && !sensitive.test(path)));
+    const inventory = await snapshot.listPaths("head");
+    if (inventory.some(path => code.test(path) && !excluded.test(path) && sensitive.test(path))) {
+      sourceGap = true;
+      limitations.add("Some source paths were withheld by the sensitive-content filter.");
+    }
+    const head = new Set(inventory.filter(path => code.test(path) && !excluded.test(path) && !sensitive.test(path)));
     const seeds = files.filter(file => file.changed);
+    const candidates = [...head].filter(path => !changedPaths.has(path));
+    if (seeds.length && candidates.length && (remaining <= 0 || files.length >= 24)) {
+      sourceGap = true;
+      limitations.add("Related-source search was skipped because the model context budget was exhausted.");
+    }
     if (seeds.length && remaining > 0 && files.length < 24) {
       const named = [...new Set(seeds.flatMap(file => sourceNames(file.text).symbols))];
-      if (named.length > 32) limitations.add("Named-symbol search exceeded its 32-name limit.");
+      if (named.length > 32) {sourceGap = true; limitations.add("Named-symbol search exceeded its 32-name limit.");}
       const symbols = new Set(named.slice(0, 32));
       let fallbackSymbols = symbols;
       const selected = new Set(seeds.map(file => file.path));
@@ -198,9 +217,8 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
         .map(specifier => localTarget(file.path, specifier, targets)).filter(path => path !== undefined)));
       const test = /(?:^|\/)(?:__tests__|tests?)\/|[.-](?:test|spec)\.[^.]+$/i;
       const priority = (path: string) => (direct.has(path) ? 4 : 0) + (test.test(path) ? 1 : 0);
-      const candidates = [...head].filter(path => !changedPaths.has(path))
-        .sort((a, b) => priority(b) - priority(a) || a.localeCompare(b));
-      if (candidates.length > 64) limitations.add("Related-source search exceeded its 64-file scan limit.");
+      candidates.sort((a, b) => priority(b) - priority(a) || a.localeCompare(b));
+      if (candidates.length > 64) {sourceGap = true; limitations.add("Related-source search exceeded its 64-file scan limit.");}
       let searchBytes = 512 * 1024;
       const related: {path: string; text: string; words: Set<string>; targets: Set<string>}[] = [];
       for (const path of candidates.slice(0, 64)) {
@@ -208,6 +226,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
         if (text === null) continue;
         const size = Buffer.byteLength(text);
         if (size > searchBytes) {
+          sourceGap = true;
           limitations.add("Related-source search exceeded its 512 KiB indexing budget.");
           continue;
         }
@@ -275,5 +294,5 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     .map(file => snapshot.changes.find(change => change.path === file.path)?.previousPath ?? file.path), signal);
   for (const note of history.limitations) limitations.add(note);
   return { files, history, limitations: [...limitations], addedProof: additions.proof, renamedProof: renames.proof,
-    materialGap: planningGap || compilerGap || renames.limitations.length > 0 };
+    materialGap: planningGap || compilerGap || sourceGap || additions.limitations.length > 0 || renames.limitations.length > 0 };
 }

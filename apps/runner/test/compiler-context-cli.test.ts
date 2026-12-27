@@ -89,7 +89,9 @@ test("public review retains visible compiler and alias gaps with a heuristic fal
   assert.match(result.stderr, /Fixture validated fallback compiler context/);
   const output = JSON.parse(result.stdout);
   assert.equal(output.assessment.unresolvedMaterialRisk, true);
-  assert.equal(output.assessment.status, "partial");
+  assert.equal(output.assessment.status, "unassessed");
+  assert.ok(output.assessment.coverage.length > 0);
+  assert.ok(output.assessment.coverage.every((entry: {disposition: string}) => entry.disposition === "incomplete"));
   assert.equal(output.recommendation, "HOLD");
   assert.match(output.assessment.limitations.join(" "), /unsupported_extends/);
   assert.match(output.assessment.limitations.join(" "), /unresolved_module/);

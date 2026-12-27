@@ -256,11 +256,13 @@ function candidate(value: unknown, files: ContextFile[], additions: AddedSource[
   return item;
 }
 
-export async function investigate(context: ContextFile[], call: Call, checksRun?: string[], importFindings: Finding[] = [], addedProof?: AddedSourceProof, history?: HistoryContext, renamedProof?: RenamedSourceProof): Promise<{ findings: Finding[]; limitations: string[]; assessed: boolean }> {
+export async function investigate(context: ContextFile[], call: Call, checksRun?: string[], importFindings: Finding[] = [], addedProof?: AddedSourceProof, history?: HistoryContext, renamedProof?: RenamedSourceProof): Promise<{ findings: Finding[]; limitations: string[]; assessed: boolean; coveredPaths: string[] }> {
   const findings: Finding[] = [];
   const gaps = new Set<string>();
   let assessed = false;
-  const result = () => ({ findings, limitations: [...gaps], assessed });
+  let complete = false;
+  let eligiblePaths: string[] = [];
+  const result = () => ({ findings, limitations: [...gaps], assessed, coveredPaths: complete ? eligiblePaths : [] });
   const refs = new Map<string, string>();
   const paths = new Set<string>();
   let size = 0;
@@ -294,6 +296,7 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
       || entry.file.path !== entry.path || entry.file.ref !== entry.ref || entry.file.sha !== entry.sha
       || entry.file.text !== entry.text || entry.file.changed !== entry.changed)) {
       assessed = false;
+      complete = false;
       gaps.add("The model source context changed while evidence was pending.");
       throw new Error();
     }
@@ -303,6 +306,10 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     gaps.add("No changed head file has matching merge-base source or verified added-file absence for model verification.");
     return result();
   }
+  eligiblePaths = context.filter(file => file.ref === "head" && file.changed && (
+    context.some(prior => prior.ref === "merge_base" && prior.path === file.path && prior.sha !== file.sha)
+    || additions.some(added => added.file === file) || renames.some(pair => pair.file === file && liveRename(pair, context))
+  )).map(file => file.path);
 
   async function request(role: Role, claims?: object[]) {
     assertSourceScope();
@@ -323,12 +330,13 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     assertSourceScope();
     if (!Array.isArray(proposal.candidates) || typeof proposal.incomplete !== "boolean") throw new Error();
     assessed = true;
+    complete = !proposal.incomplete && proposal.candidates.length <= maxCases;
     if (proposal.incomplete || proposal.candidates.length > maxCases) gaps.add("The investigation left part of the supplied context unresolved.");
     const cases: Candidate[] = [];
     for (const item of proposal.candidates.slice(0, maxCases)) {
       const checked = candidate(item, context, additions, renames);
       if (checked) cases.push(checked);
-      else gaps.add("A candidate lacked a verified changed line, merge-base citation or added-file absence.");
+      else { complete = false; gaps.add("A candidate lacked a verified changed line, merge-base citation or added-file absence."); }
     }
     if (!cases.length) return result();
 
@@ -352,6 +360,7 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
       if (decision.verdict !== "accept" || !proof || proof.cause.file !== item.cause.file
         || proof.cause.line !== item.cause.line || (proof.prior?.file ?? null) !== (item.prior?.file ?? null)
         || (proof.prior === null && (decision.introduced !== true || !short(decision.trigger) || !short(decision.impact) || !short(decision.counterEvidence)))) {
+        complete = false;
         gaps.add("The verifier could not establish a proposed regression from both revisions.");
         continue;
       }
@@ -380,6 +389,7 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
       });
     }
   } catch (error) {
+    complete = false;
     gaps.add(error instanceof MissingModelAccess || error instanceof NativeClaudeUnavailable
       ? error.message
       : "The model " + stage + " did not return a complete, valid response within the review budget.");
