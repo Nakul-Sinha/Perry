@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseAssessment } from "@perry/review";
 
 const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -45,8 +45,10 @@ function repository(t: TestContext, mode: Scenario) {
   git("switch", "--quiet", "--detach", base);
   put("legacy/cart.mjs", "export const subtotal = () => 99; // DIRTY_SOURCE_NOT_CONTEXT\n");
   put("src/cart.mjs", "export const subtotal = () => 100; // DIRTY_SOURCE_NOT_CONTEXT\n");
+  const wrapper = join(root, "fixture-transport.mjs");
+  writeFileSync(wrapper, `import ${JSON.stringify(transport)};\nconst invoke = globalThis.fetch;\nglobalThis.fetch = (...args) => { process.stderr.write("Fixture entered rename transport.\\n"); return invoke(...args); };\n`);
   const result = spawnSync(process.execPath, [entry, "review", "--repo", root, "--base", base, "--head", head,
-    "--json", "--anthropic-model", "fixture-model"], {env: {...env, NODE_OPTIONS: "--import=" + transport,
+    "--json", "--anthropic-model", "fixture-model"], {env: {...env, NODE_OPTIONS: "--import=" + pathToFileURL(wrapper).href,
       ANTHROPIC_API_KEY: "synthetic-fixture", PERRY_RENAME_CASE: mode, PERRY_RENAME_BASE: base, PERRY_RENAME_HEAD: head},
     encoding: "utf8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true});
   assert.equal(result.status, 0, result.stderr);
@@ -62,8 +64,13 @@ for (const mode of ["regression", "unchanged", "copy", "forged", "unavailable"] 
     assert.equal(changed.previousPath, "legacy/cart.mjs");
     assert.equal(changed.copied, mode === "copy" ? true : undefined);
     assert.doesNotMatch(stdout, /DIRTY_SOURCE_NOT_CONTEXT|LATER_FIX_NOT_CONTEXT/);
-    if (mode === "unavailable") assert.match(stderr, /Fixture observed unavailable rename evidence/);
-    else assert.match(stderr, /Fixture validated rename investigator context/);
+    if (mode === "unavailable" || mode === "copy") {
+      assert.doesNotMatch(stderr, /Fixture entered rename transport/);
+      assert.match(assessment.limitations.join(" "), /peer source could not be represented/i);
+    } else {
+      assert.match(stderr, /Fixture entered rename transport/);
+      assert.match(stderr, /Fixture validated rename investigator context/);
+    }
     if (mode === "regression") {
       assert.match(stderr, /Fixture validated rename verifier context/);
       assert.equal(assessment.findings.length, 1);

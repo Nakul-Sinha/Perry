@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {test, type TestContext} from "node:test";
-import {fileURLToPath} from "node:url";
+import {fileURLToPath, pathToFileURL} from "node:url";
 import {parseAssessment} from "@perry/review";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -50,13 +50,19 @@ function review(t: TestContext, mode: Mode) {
   }
   const head = commit(mode === "related-gap");
   put("alpha.ts", "// DIRTY_FIXTURE_NOT_CONTEXT\n");
+  const wrapper = join(repo, "fixture-transport.mjs");
+  writeFileSync(wrapper, `import ${JSON.stringify(transport)};\nconst invoke = globalThis.fetch;\nglobalThis.fetch = (...args) => { process.stderr.write("Coverage transport entered\\n"); return invoke(...args); };\n`);
   const run = spawnSync(process.execPath, [cli, "review", "--repo", repo, "--base", base, "--head", head,
-    "--anthropic-model", "fixture-model", "--json"], {env: {...env, NODE_OPTIONS: "--import=" + transport,
+    "--anthropic-model", "fixture-model", "--json"], {env: {...env, NODE_OPTIONS: "--import=" + pathToFileURL(wrapper).href,
       ANTHROPIC_API_KEY: "synthetic-fixture", PERRY_COVERAGE_CASE: mode, PERRY_COVERAGE_BASE: base, PERRY_COVERAGE_HEAD: head},
     encoding: "utf8", timeout: 60_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true});
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stderr, /Coverage fixture investigator/);
-  assert.ok(run.stderr.includes("Coverage fixture returned investigator " + mode));
+  if (mode === "copy" || mode === "syntax-gap") assert.doesNotMatch(run.stderr, /Coverage transport entered/);
+  else {
+    assert.match(run.stderr, /Coverage transport entered/);
+    assert.match(run.stderr, /Coverage fixture investigator/);
+    assert.ok(run.stderr.includes("Coverage fixture returned investigator " + mode));
+  }
   assert.doesNotMatch(run.stderr, /Unexpected network access/);
   const output = JSON.parse(run.stdout);
   const assessment = parseAssessment(output.assessment, {base, head});
@@ -76,6 +82,7 @@ test("unverified copy context keeps the whole model batch incomplete", t => {
   assert.equal(path("copied.ts").disposition, "incomplete");
   assert.equal(assessment.snapshot!.changes.find(change => change.path === "copied.ts")?.copied, true);
   assert.notEqual(assessment.status, "completed");
+  assert.match(assessment.limitations.join(" "), /Changed peer source could not be represented safely/i);
   assert.doesNotMatch(stderr, /Coverage fixture verifier/);
 });
 
@@ -125,10 +132,11 @@ for (const mode of ["incomplete", "malformed", "verifier-failure", "unresolved",
   });
 }
 
-test("a valid model pass does not erase a deterministic module inspection gap", t => {
+test("the peer gate preserves a deterministic module inspection gap", t => {
   const {assessment, path, stderr} = review(t, "syntax-gap");
-  assert.match(stderr, /Coverage fixture investigator/);
+  assert.doesNotMatch(stderr, /Coverage transport entered/);
   assert.equal(path("renamed.mjs").disposition, "incomplete");
   assert.match(path("renamed.mjs").reason, /previous path had a different module type/i);
+  assert.match(assessment.limitations.join(" "), /Changed peer source could not be represented safely/i);
   assert.notEqual(assessment.status, "completed");
 });

@@ -190,6 +190,8 @@ Question coverage disclosure merged in [#57](https://github.com/Nakul-Sinha/Perr
 
 Model evidence binding merged in [#58](https://github.com/Nakul-Sinha/Perry/pull/58) at `23ff7ae` after independent audit and current-head CI. It checks that model source context remains unchanged around each model call.
 
-The active checkout is `~/.codex/worktrees/perry-model-coverage/Perry`, branch `codex/validate-model-coverage`. It requires a completed bounded model pass and an individual pinned baseline before marking eligible changed paths checked. Known context omissions and deterministic inspection gaps remain incomplete. This is not proof of a clean application or a substitute for quality evaluation. Current-head CI remains required before merge.
+Model coverage validation merged in [#59](https://github.com/Nakul-Sinha/Perry/pull/59) at `450101b` after independent audit and current-head CI. Known context omissions and deterministic inspection gaps remain incomplete.
+
+The active checkout is `~/.codex/worktrees/perry-multi-review/Perry`, branch `codex/expand-model-review`. It investigates at most two bounded groups of changed paths and supplies separately verified changed-peer counterevidence when a group omits changed source. Unrepresentable peers block the model pass, and split coverage stays incomplete. This is not proof that a model used the counterevidence correctly or that an application is clean. Independent audit and current-head CI remain required before merge.
 
 The active disposable PostgreSQL fixture and temp root are recorded in `work/active-fixture.json`. The verified active data is on local G, on loopback port 56134; the prior stopped C copy is retained. Use that record's `activeData` with the existing native `pg_ctl` when stopping or starting the fixture, and its `temp` for `TEMP`/`TMP`. Stop only this fixture when pausing. Owner acceptance remains in issues #5, #6, #7, #13 and #21. V1 is not complete.

@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type {BlobRead, Snapshot} from "../src/contracts.ts";
+import type {ContextFile} from "../src/model-review.ts";
+import {collectChangedPeers, readChangedPeers} from "../src/changed-peers.ts";
+
+const base = "1".repeat(40), head = "2".repeat(40);
+function fixture() {
+  const changes:Snapshot["changes"] = [{path:"selected.ts", status:"modified"}, {path:"edited.ts", status:"modified"},
+    {path:"added.ts", status:"added"}, {path:"deleted.ts", status:"deleted"}];
+  const before:Record<string,string> = {"selected.ts":"selected old", "edited.ts":"old", "deleted.ts":"removed"};
+  const after:Record<string,string> = {"selected.ts":"selected new", "edited.ts":"new", "added.ts":"added"};
+  const snapshot:Snapshot = {base, head, merge_base:base, changes,
+    read:async (ref, path):Promise<BlobRead> => {
+      const files = ref === "head" ? after : before;
+      return Object.hasOwn(files, path) ? {kind:"text", text:files[path]!} : {kind:"missing"};
+    }};
+  const context:ContextFile[] = [{path:"selected.ts",ref:"merge_base",sha:base,changed:true,text:before["selected.ts"]!},
+    {path:"selected.ts",ref:"head",sha:head,changed:true,text:after["selected.ts"]!}];
+  return {snapshot, before, after, context};
+}
+
+test("captures pinned modified, added and deleted peers in an opaque bound token", async () => {
+  const f = fixture();
+  const result = await collectChangedPeers(f.snapshot, f.context);
+  assert.deepEqual(result.limitations, []);
+  assert.ok(result.proof);
+  assert.equal(JSON.stringify(result.proof), "{}");
+  const peers = readChangedPeers(result.proof, f.snapshot, f.context);
+  assert.deepEqual(peers, [{path:"edited.ts", status:"modified", before:"old", after:"new"},
+    {path:"added.ts", status:"added", before:null, after:"added"},
+    {path:"deleted.ts", status:"deleted", before:"removed", after:null}]);
+  assert.equal(Object.isFrozen(peers), true);
+  assert.equal(Object.isFrozen(peers![0]), true);
+  assert.equal(readChangedPeers({}, f.snapshot, f.context), undefined);
+  assert.equal(readChangedPeers(result.proof, {...f.snapshot}, f.context), undefined);
+  assert.equal(readChangedPeers(result.proof, f.snapshot, [...f.context]), undefined);
+  f.snapshot.changes[1]!.path = "different.ts";
+  assert.equal(readChangedPeers(result.proof, f.snapshot, f.context), undefined);
+});
+
+test("unavailable, sensitive, oversized, contradictory and unsupported peers fail with a generic limitation", async () => {
+  for (const variant of ["unavailable", "sensitive", "oversize", "present", "rename", "copy", "type", "path", "count"] as const) {
+    const f = fixture();
+    if (variant === "unavailable") f.snapshot.read = async () => ({kind:"unavailable", reason:"private diagnostic"});
+    if (variant === "sensitive") f.after["edited.ts"] = 'password = "private-fixture"';
+    if (variant === "oversize") f.after["edited.ts"] = "x".repeat(12 * 1024 + 1);
+    if (variant === "present") f.before["added.ts"] = "already exists";
+    if (variant === "rename") f.snapshot.changes[2]!.previousPath = "old.ts";
+    if (variant === "copy") f.snapshot.changes[2]!.copied = true;
+    if (variant === "type") f.snapshot.changes[2]!.status = "type_changed";
+    if (variant === "path") f.snapshot.changes[2]!.path = "../private.ts";
+    if (variant === "count") f.snapshot.changes.push(...Array.from({length:9}, (_, i) => ({path:`extra${i}.ts`, status:"modified" as const})));
+    const result = await collectChangedPeers(f.snapshot, f.context);
+    assert.equal(result.proof, undefined, variant);
+    assert.equal(result.limitations.length, 1, variant);
+    assert.doesNotMatch(JSON.stringify(result), /private-fixture|private diagnostic|private\.ts/);
+  }
+});
+
+test("cancellation and mutation during acquisition cannot produce proof", async () => {
+  const f = fixture();
+  const stopped = new AbortController();
+  const read = f.snapshot.read;
+  f.snapshot.read = async (ref, path) => {const blob = await read(ref, path); stopped.abort(); return blob;};
+  await assert.rejects(collectChangedPeers(f.snapshot, f.context, stopped.signal), {name:"AbortError"});
+  const changed = fixture();
+  const original = changed.snapshot.read;
+  changed.snapshot.read = async (ref, path) => {const blob = await original(ref, path); changed.snapshot.head = base; return blob;};
+  assert.equal((await collectChangedPeers(changed.snapshot, changed.context)).proof, undefined);
+});
+
+test("selected source is bound to exact pinned text, revisions and changed flags", async () => {
+  for (const variant of ["missing", "text", "sha", "flag", "foreign", "duplicate"] as const) {
+    const f = fixture();
+    if (variant === "missing") f.context.pop();
+    if (variant === "text") f.context[1]!.text = "fabricated";
+    if (variant === "sha") f.context[1]!.sha = base;
+    if (variant === "flag") f.context[1]!.changed = false;
+    if (variant === "foreign") f.context[1]!.path = "not-changed.ts";
+    if (variant === "duplicate") f.context.push({...f.context[1]!});
+    assert.equal((await collectChangedPeers(f.snapshot, f.context)).proof, undefined, variant);
+  }
+  const f = fixture();
+  const result = await collectChangedPeers(f.snapshot, f.context);
+  assert.ok(result.proof);
+  f.context[0]!.text = "mutated";
+  assert.equal(readChangedPeers(result.proof, f.snapshot, f.context), undefined);
+});
+
+test("changed peers cannot masquerade as unchanged context or expose sensitive context", async () => {
+  const disguised = fixture();
+  disguised.context.push({path:"edited.ts",ref:"head",sha:head,changed:false,text:disguised.after["edited.ts"]!});
+  assert.equal((await collectChangedPeers(disguised.snapshot, disguised.context)).proof, undefined);
+  const sensitive = fixture();
+  sensitive.after["related.ts"] = 'const password = "synthetic-private-value";';
+  sensitive.context.push({path:"related.ts",ref:"head",sha:head,changed:false,text:sensitive.after["related.ts"]!});
+  const result = await collectChangedPeers(sensitive.snapshot, sensitive.context);
+  assert.equal(result.proof, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-private-value/);
+});

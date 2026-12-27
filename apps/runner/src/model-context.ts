@@ -120,7 +120,7 @@ function localTarget(path: string, specifier: string, inventory: Set<string>): s
   return alternatives.find(name => inventory.has(name) && code.test(name) && !excluded.test(name));
 }
 
-export async function collectContext(snapshot: Snapshot, policy?: RepositoryPolicy, signal?: AbortSignal) {
+export async function collectContext(snapshot: Snapshot, policy?: RepositoryPolicy, signal?: AbortSignal, changedOffset = 0) {
   const planningPath = (path: string) => policy ? isPlanningPath(path, policy) : plan.test(path);
   const files: ContextFile[] = [];
   const paths = new Set<string>();
@@ -172,12 +172,20 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
 
   const changedPaths = new Set(snapshot.changes.map(change => change.path));
   const interesting = snapshot.changes.filter(change => code.test(change.path) && !excluded.test(change.path) && !sensitive.test(change.path));
+  const validOffset = Number.isSafeInteger(changedOffset) && changedOffset >= 0
+    && (changedOffset === 0 || changedOffset < interesting.length);
+  const selectedChanges = validOffset ? interesting.slice(changedOffset, changedOffset + 6) : [];
+  const hasMoreChanged = validOffset && changedOffset + selectedChanges.length < interesting.length;
+  if (!validOffset) {sourceGap = true; limitations.add("The requested changed-source batch is unavailable.");}
   if (snapshot.changes.some(change => code.test(change.path) && !excluded.test(change.path) && sensitive.test(change.path))) {
     sourceGap = true;
     limitations.add("Some source paths were withheld by the sensitive-content filter.");
   }
-  if (interesting.length > 6) {sourceGap = true; limitations.add("Some changed paths exceeded the six-path context limit.");}
-  for (const change of interesting.slice(0, 6)) {
+  if (selectedChanges.length < interesting.length) {
+    sourceGap = true;
+    limitations.add("Some changed paths exceeded the six-path context limit or belong to another batch. Cross-batch dependencies may be missing.");
+  }
+  for (const change of selectedChanges) {
     if (change.status !== "deleted") await add("head", change.path, true);
     if (change.status !== "added" || change.previousPath) await add("merge_base", change.previousPath ?? change.path, true);
   }
@@ -293,6 +301,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   const history = await collectHistory(snapshot, files.filter(file => file.ref === "head" && file.changed)
     .map(file => snapshot.changes.find(change => change.path === file.path)?.previousPath ?? file.path), signal);
   for (const note of history.limitations) limitations.add(note);
-  return { files, history, limitations: [...limitations], addedProof: additions.proof, renamedProof: renames.proof,
+  return { files, history, limitations: [...limitations], addedProof: additions.proof, renamedProof: renames.proof, hasMoreChanged,
+    omittedChangedSources: selectedChanges.length < interesting.length,
     materialGap: planningGap || compilerGap || sourceGap || additions.limitations.length > 0 || renames.limitations.length > 0 };
 }
