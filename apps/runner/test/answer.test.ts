@@ -163,6 +163,114 @@ test("large files consume the scan byte budget and unsupported inventories absta
   assert.match(await answerQuestion(candidate, "price"), /did not establish an answer/);
 });
 
+test("question answers disclose unscanned paths in the answer and model context", async () => {
+  const paths = Object.fromEntries(Array.from({length: 81}, (_, i) => [
+    `src/file-${String(i).padStart(2, "0")}.py`, i === 0 || i === 80 ? "subtotal = 1\n" : "other = 1\n",
+  ]));
+  const {snapshot, reads} = fixture(paths);
+  let payloadNotes: string[] = [];
+  const answer = await answerQuestion(snapshot, "subtotal", "fixture", () => async (_role, payload) => {
+    const input = JSON.parse(payload);
+    payloadNotes = input.contextLimitations;
+    assert.equal(input.excerpts.length, 1);
+    assert.equal(input.excerpts[0].path, "src/file-00.py");
+    return JSON.stringify({answer: "A matching assignment was found.", citations: [0]});
+  });
+  assert.equal(reads.length, 80);
+  assert.match(answer, /(?:path|file).*(?:limit|budget)|(?:limit|budget).*(?:path|file)/i);
+  assert.match(payloadNotes.join(" "), /(?:path|file).*(?:limit|budget)|(?:limit|budget).*(?:path|file)/i);
+  assert.doesNotMatch(answer, /file-80\.py/);
+
+  const withoutHit = fixture(Object.fromEntries(Object.keys(paths).map(path => [path, "other = 1\n"])));
+  const abstention = await answerQuestion(withoutHit.snapshot, "subtotal");
+  assert.match(abstention, /did not establish an answer/);
+  assert.match(abstention, /(?:path|file).*(?:limit|budget)|(?:limit|budget).*(?:path|file)/i);
+});
+
+test("question answers disclose the byte budget when it omits source", async () => {
+  const files: Record<string, string> = {"src/file-00.py": "subtotal = 1\n"};
+  for (let i = 1; i <= 17; i++) files[`src/file-${String(i).padStart(2, "0")}.py`] = "x".repeat(24 * 1024);
+  files["src/file-18.py"] = "subtotal = 2\n";
+  const {snapshot, reads} = fixture(files);
+  let payloadNotes: string[] = [];
+  const answer = await answerQuestion(snapshot, "subtotal", "fixture", () => async (_role, payload) => {
+    const input = JSON.parse(payload);
+    payloadNotes = input.contextLimitations;
+    assert.equal(input.excerpts.length, 1);
+    assert.equal(input.excerpts[0].path, "src/file-00.py");
+    return JSON.stringify({answer: "A matching assignment was found.", citations: [0]});
+  });
+  assert.ok(reads.length < Object.keys(files).length);
+  assert.match(answer, /(?:byte|384\s*(?:KiB|KB)).*(?:budget|limit)|(?:budget|limit).*(?:byte|384\s*(?:KiB|KB))/i);
+  assert.match(payloadNotes.join(" "), /(?:byte|384\s*(?:KiB|KB)).*(?:budget|limit)|(?:budget|limit).*(?:byte|384\s*(?:KiB|KB))/i);
+  assert.doesNotMatch(answer, /file-18\.py/);
+});
+
+test("question answers disclose filtered files without exposing their paths or contents", async () => {
+  for (const [path, content, unavailable] of [
+    ["src/b-private.py", 'password = "synthetic-sensitive-value"\nsubtotal = 2\n', false],
+    ["src/c-large.py", "subtotal = 3\n" + "x".repeat(24 * 1024), false],
+    ["src/d-unavailable.py", "unused", true],
+  ] as const) {
+    const {snapshot: base} = fixture({"src/a.py": "subtotal = 1\n", [path]: content});
+    const snapshot: Snapshot = {...base, read: async (ref, name) => name === path && unavailable
+      ? {kind: "missing"} : base.read(ref, name)};
+    let context = "";
+    const answer = await answerQuestion(snapshot, "subtotal", "fixture", () => async (_role, payload) => {
+      const input = JSON.parse(payload);
+      context = JSON.stringify(input);
+      assert.match(input.contextLimitations.join(" "), /(?:withheld|omitted|unavailable|filtered|skipped)/i);
+      return JSON.stringify({answer: "A matching assignment was found.", citations: [0]});
+    });
+    assert.match(answer, /(?:withheld|omitted|unavailable|filtered|skipped)/i);
+    assert.doesNotMatch(answer + context, /synthetic-sensitive-value|b-private\.py|c-large\.py|d-unavailable\.py/);
+  }
+});
+
+test("exact path and byte limits do not report omissions when all source was scanned", async () => {
+  const exactPaths = fixture(Object.fromEntries(Array.from({length: 80}, (_, i) => [
+    `src/file-${String(i).padStart(2, "0")}.py`, i === 0 ? "subtotal = 1\n" : "other = 1\n",
+  ])));
+  const pathAnswer = await answerQuestion(exactPaths.snapshot, "subtotal");
+  assert.match(pathAnswer, /Matching committed source/);
+  assert.doesNotMatch(pathAnswer, /(?:path|file).*(?:limit|budget)|(?:limit|budget).*(?:path|file)/i);
+
+  const exactBytes = fixture(Object.fromEntries(Array.from({length: 16}, (_, i) => [
+    `src/file-${String(i).padStart(2, "0")}.py`, i === 0
+      ? "subtotal = 1\n" + "x".repeat(24 * 1024 - Buffer.byteLength("subtotal = 1\n")) : "x".repeat(24 * 1024),
+  ])));
+  const byteAnswer = await answerQuestion(exactBytes.snapshot, "subtotal");
+  assert.match(byteAnswer, /Matching committed source/);
+  assert.equal(exactBytes.reads.length, 16);
+  assert.doesNotMatch(byteAnswer, /(?:byte|384\s*(?:KiB|KB)).*(?:budget|limit)|(?:budget|limit).*(?:byte|384\s*(?:KiB|KB))/i);
+});
+
+test("question answers disclose when matching excerpts exceed the selection limit", async () => {
+  for (const count of [5, 6]) {
+    const {snapshot} = fixture(Object.fromEntries(Array.from({length: count}, (_, i) => [
+      `src/file-${i}.py`, `subtotal = ${i}\n`,
+    ])));
+    let notes = "";
+    const answer = await answerQuestion(snapshot, "subtotal", "fixture", () => async (_role, payload) => {
+      const input = JSON.parse(payload);
+      notes = input.contextLimitations.join(" ");
+      assert.equal(input.excerpts.length, 5);
+      return JSON.stringify({answer: "Matching assignments were found.", citations: [0, 1, 2, 3, 4]});
+    });
+    assert.match(answer, /short excerpts/i);
+    assert.match(notes, /short excerpts/i);
+    const limit = /(?:excerpt.*limit|limit.*excerpt)/i;
+    if (count === 6) {
+      assert.match(answer, limit);
+      assert.match(notes, limit);
+      assert.doesNotMatch(answer, /file-5\.py/);
+    } else {
+      assert.doesNotMatch(answer, limit);
+      assert.doesNotMatch(notes, limit);
+    }
+  }
+});
+
 test("safe native failure reasons accompany the cited source fallback", async () => {
   const {snapshot} = fixture(files);
   const answer = await answerQuestion(snapshot, "subtotal", "claude-fixture", () => async () => {

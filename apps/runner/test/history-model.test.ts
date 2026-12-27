@@ -112,6 +112,43 @@ test("optional history absence preserves current source fallback with explicit l
   assert.doesNotMatch(answer, /at ` history/);
 });
 
+test("historical answers disclose failed current inventory without exposing diagnostics", async () => {
+  const source = snapshot("tax.py");
+  source.listPaths = async () => {throw new Error("private inventory diagnostic");};
+  let called = false;
+  const answer = await answerQuestion(source, "What was tax.py before this PR?", "fixture", () => async (_role, payload) => {
+    called = true;
+    const input = JSON.parse(payload);
+    assert.ok(input.contextLimitations.some((note: string) => /paths could not be listed/.test(note)));
+    assert.equal(input.history.excerpts[0].side, "before");
+    assert.doesNotMatch(payload, /private inventory diagnostic/);
+    return JSON.stringify({answer: "The earlier rate was four percent.", citations: [], historyCitations: [0]});
+  });
+  assert.equal(called, true);
+  assert.match(answer, /paths could not be listed/);
+  assert.match(answer, /earlier rate was four percent/);
+  assert.doesNotMatch(answer, /private inventory diagnostic/);
+});
+
+test("withheld historical source is disclosed to the provider and answer", async () => {
+  const source = snapshot("tax.py");
+  source.history = async () => ({anchor: base, changes: [{sha: base, parent, path: "tax.py",
+    before: {kind: "text", text: 'password = "fixture_history_value"\n'},
+    after: {kind: "text", text: "TAX_RATE = 0.05\n"}}], limitations: []});
+  let called = false;
+  const answer = await answerQuestion(source, "What was tax.py before this PR?", "fixture", () => async (_role, payload) => {
+    called = true;
+    const input = JSON.parse(payload);
+    assert.ok(input.contextLimitations.some((note: string) => /historical comparisons were withheld/.test(note)));
+    assert.equal(input.history, undefined);
+    assert.doesNotMatch(payload, /fixture_history_value/);
+    return JSON.stringify({answer: "Current source has a tax rate.", citations: [0], historyCitations: []});
+  });
+  assert.equal(called, true);
+  assert.match(answer, /historical comparisons were withheld/);
+  assert.doesNotMatch(answer, /fixture_history_value/);
+});
+
 test("current filenames and symbols named history or previous never retrieve or rank history", async () => {
   for (const question of ["What does history.py return?", "What does history return?", "What does previous return?", "What does history.py run before?"]) {
     const source = snapshot("history.py");
