@@ -289,12 +289,12 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
   const renames = attestedRenames.filter(pair => liveRename(pair, context)
     && refs.get("head") === pair.head && refs.get("merge_base") === pair.mergeBase);
   const sourceTable = context.map(file => ({file, path: file.path, ref: file.ref, sha: file.sha, text: file.text, changed: file.changed}));
-  function assertRenameScope() {
-    if (!renames.length) return;
+  function assertSourceScope() {
     if (context.length !== sourceTable.length || sourceTable.some((entry, index) => context[index] !== entry.file
       || entry.file.path !== entry.path || entry.file.ref !== entry.ref || entry.file.sha !== entry.sha
       || entry.file.text !== entry.text || entry.file.changed !== entry.changed)) {
-      gaps.add("Attested renamed-source context changed while model evidence was pending.");
+      assessed = false;
+      gaps.add("The model source context changed while evidence was pending.");
       throw new Error();
     }
   }
@@ -305,21 +305,22 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
   }
 
   async function request(role: Role, claims?: object[]) {
-    assertRenameScope();
+    assertSourceScope();
     const verifiedAdditions = additions.map(added => ({file:context.indexOf(added.file), path:added.path, head:added.head, mergeBase:added.mergeBase, absence:"verified"}));
     const verifiedRenames = renames.filter(pair => liveRename(pair, context)).map(pair => ({file: context.indexOf(pair.file), priorFile: context.indexOf(pair.prior),
       path: pair.path, previousPath: pair.previousPath, head: pair.head, mergeBase: pair.mergeBase}));
     const request = payloadWithHistory({files: context, claims, checksRun, verifiedAdditions, verifiedRenames}, history);
     for (const note of request.limitations) gaps.add(note);
     if (Buffer.byteLength(request.payload) > maxPayload) throw new Error();
-    const response = await call(role, request.payload);
-    assertRenameScope();
+    let response: string;
+    try { response = await call(role, request.payload); }
+    finally { assertSourceScope(); }
     return readReply(response);
   }
   let stage: Role = "investigator";
   try {
     const proposal = await request(stage);
-    assertRenameScope();
+    assertSourceScope();
     if (!Array.isArray(proposal.candidates) || typeof proposal.incomplete !== "boolean") throw new Error();
     assessed = true;
     if (proposal.incomplete || proposal.candidates.length > maxCases) gaps.add("The investigation left part of the supplied context unresolved.");
@@ -334,7 +335,7 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     stage = "verifier";
     const claims = cases.map(({ title, trigger, impact }, index) => ({ index, title, trigger, impact }));
     const review = await request(stage, claims);
-    assertRenameScope();
+    assertSourceScope();
     if (!Array.isArray(review.decisions) || review.decisions.length !== cases.length) throw new Error();
     const decisions = new Map<number, Record<string, unknown>>();
     for (const verdict of review.decisions) {
