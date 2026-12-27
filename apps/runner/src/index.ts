@@ -163,15 +163,21 @@ async function run(args: string[]) {
           findings.push(finding);
         }
       }
-      if (reviewed.assessed) {
-        const seen = new Set(context.files.filter(file => file.ref === "head" && file.changed).map(file => file.path));
+      if (reviewed.coveredPaths.length || reviewed.findings.length) {
+        const changes = snapshot.changes;
+        const seen = new Set(reviewed.coveredPaths.filter(path => {
+          const matching = changes.filter(change => change.path === path);
+          const change = matching[0];
+          return !context.materialGap && matching.length === 1 && !change?.copied
+            && (change?.status === "added" || (change?.status === "modified" && !change.previousPath));
+        }));
         for (const entry of coverage) {
-          if (entry.disposition === "incomplete" && seen.has(entry.path)) {
+          if (entry.disposition === "incomplete" && entry.reason === "Outside the package manifest checks." && seen.has(entry.path)) {
             entry.disposition = "checked";
             entry.reason = "Included in the bounded model investigation.";
           }
         }
-        if (seen.size) assessment = "partial";
+        if (seen.size || reviewed.findings.length) assessment = "partial";
       }
     }
     input = {

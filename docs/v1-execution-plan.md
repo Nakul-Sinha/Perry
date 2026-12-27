@@ -188,6 +188,8 @@ Source-only case registration merged in [#56](https://github.com/Nakul-Sinha/Per
 
 Question coverage disclosure merged in [#57](https://github.com/Nakul-Sinha/Perry/pull/57) at `1baa705` after independent audit and current-head CI. Responses and model context disclose bounded scans and omitted source without exposing private paths.
 
-The active checkout is `~/.codex/worktrees/perry-model-source/Perry`, branch `codex/bind-model-source`. It checks that model source context remains unchanged around each model call. Focused source integrity and proof tests passed; current-head CI remains required before merge.
+Model evidence binding merged in [#58](https://github.com/Nakul-Sinha/Perry/pull/58) at `23ff7ae` after independent audit and current-head CI. It checks that model source context remains unchanged around each model call.
+
+The active checkout is `~/.codex/worktrees/perry-model-coverage/Perry`, branch `codex/validate-model-coverage`. It requires a completed bounded model pass and an individual pinned baseline before marking eligible changed paths checked. Known context omissions and deterministic inspection gaps remain incomplete. This is not proof of a clean application or a substitute for quality evaluation. Current-head CI remains required before merge.
 
 The active disposable PostgreSQL fixture and temp root are recorded in `work/active-fixture.json`. The verified active data is on local G, on loopback port 56134; the prior stopped C copy is retained. Use that record's `activeData` with the existing native `pg_ctl` when stopping or starting the fixture, and its `temp` for `TEMP`/`TMP`. Stop only this fixture when pausing. Owner acceptance remains in issues #5, #6, #7, #13 and #21. V1 is not complete.
