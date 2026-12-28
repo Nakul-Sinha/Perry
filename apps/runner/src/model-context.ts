@@ -88,7 +88,66 @@ export async function compilerContext(snapshot: Snapshot, files: {path: string; 
 }
 
 // These selectors help retrieve evidence; they do not establish semantic links.
-function sourceNames(text: string) {
+function pythonNames(text: string) {
+  const fallback = (ambiguity:"formatted" | "lexical") => {
+    // Python normalizes identifiers to NFKC. Raw text is a retrieval-only
+    // over-approximation, including words in comments and strings.
+    const raw = text.normalize("NFKC");
+    if (raw.length > 64 * 1024) return {words:new Set<string>(), symbols:[] as string[], imports:[] as string[], ambiguity:"unsearchable" as const};
+    return {words:new Set(raw.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []),
+      symbols:[...raw.matchAll(/^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b/gm)].map(match => match[1]!),
+      imports:[] as string[], ambiguity};
+  };
+  const masked = text.split("");
+  let ambiguous = false;
+  for (let i = 0; i < text.length;) {
+    const ch = text[i]!;
+    if (ch === "#") {
+      while (i < text.length && text[i] !== "\n" && text[i] !== "\r") masked[i++] = " ";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      let start = i;
+      while (start > 0 && /[A-Za-z]/.test(text[start - 1]!) && i - start < 3) start--;
+      const prefix = text.slice(start, i).toLowerCase();
+      if (prefix && ((start > 0 && /[A-Za-z0-9_]/.test(text[start - 1]!))
+        || !["r", "u", "b", "f", "br", "rb", "fr", "rf"].includes(prefix))) return fallback("lexical");
+      // Formatted strings contain expressions with their own nested Python
+      // grammar. Do not guess which apparent quotes terminate them.
+      if (prefix.includes("f")) return fallback("formatted");
+      const triple = text.slice(i, i + 3) === ch.repeat(3), width = triple ? 3 : 1;
+      let closed = false;
+      for (let n = 0; n < width; n++) masked[i++] = " ";
+      while (i < text.length) {
+        if (text[i] === "\\") {
+          masked[i++] = " ";
+          if (i < text.length) {if (text[i] !== "\n" && text[i] !== "\r") masked[i] = " "; i++;}
+          continue;
+        }
+        if (text.slice(i, i + width) === ch.repeat(width)) {
+          for (let n = 0; n < width; n++) masked[i++] = " ";
+          closed = true; break;
+        }
+        if (!triple && (text[i] === "\n" || text[i] === "\r")) break;
+        if (text[i] !== "\n" && text[i] !== "\r") masked[i] = " ";
+        i++;
+      }
+      if (!closed) return fallback("lexical");
+      continue;
+    }
+    if (ch === "\\" && (text[i + 1] === "\n" || text[i + 1] === "\r")) ambiguous = true;
+    if (ch.charCodeAt(0) > 127) ambiguous = true;
+    i++;
+  }
+  if (ambiguous) return fallback("lexical");
+  const syntax = masked.join("");
+  const words = new Set(syntax.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []);
+  const symbols = [...syntax.matchAll(/^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b/gm)].map(match => match[1]!);
+  return {words, symbols, imports:[] as string[], ambiguity:undefined};
+}
+
+function sourceNames(text: string, path: string) {
+  if (path.toLowerCase().endsWith(".py")) return pythonNames(text);
   const clean = text.replace(/\x60(?:\\[\s\S]|[^\x60\\])*\x60|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,
     token => token.startsWith("/") || token.startsWith(String.fromCharCode(96)) ? " " : token);
   const syntax = clean.replace(/"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g, " ");
@@ -102,7 +161,7 @@ function sourceNames(text: string) {
     const clause = literal[1]!.trim();
     if ((!clause && match[1] === "import") || (/^[\w${},*\s]+$/.test(clause) && /\bfrom$/.test(clause))) imports.push(literal[3]!);
   }
-  return {words, symbols, imports};
+  return {words, symbols, imports, ambiguity:undefined};
 }
 
 function localTarget(path: string, specifier: string, inventory: Set<string>): string | undefined {
@@ -215,20 +274,34 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
       limitations.add("Related-source search was skipped because the model context budget was exhausted.");
     }
     if (seeds.length && remaining > 0 && files.length < 24) {
-      const named = [...new Set(seeds.flatMap(file => sourceNames(file.text).symbols))];
+      const gapForPython = () => {
+        sourceGap = true;
+        limitations.add("Python source retrieval was limited by ambiguous strings, identifiers or line continuations.");
+      };
+      const extract = (file: {path:string; text:string}) => {
+        const names = sourceNames(file.text, file.path);
+        if (names.ambiguity === "unsearchable") gapForPython();
+        if (names.ambiguity) limitations.add("Ambiguous Python source uses raw identifier retrieval hints, which do not prove caller relationships.");
+        return names;
+      };
+      const named = [...new Set(seeds.flatMap(file => {
+        const names = extract(file);
+        if (names.ambiguity) gapForPython();
+        return names.symbols;
+      }))];
       if (named.length > 32) {sourceGap = true; limitations.add("Named-symbol search exceeded its 32-name limit.");}
       const symbols = new Set(named.slice(0, 32));
       let fallbackSymbols = symbols;
       const selected = new Set(seeds.map(file => file.path));
       const targets = new Set([...head, ...selected]);
-      const direct = new Set(seeds.filter(file => file.ref === "head").flatMap(file => sourceNames(file.text).imports
+      const direct = new Set(seeds.filter(file => file.ref === "head").flatMap(file => extract(file).imports
         .map(specifier => localTarget(file.path, specifier, targets)).filter(path => path !== undefined)));
       const test = /(?:^|\/)(?:__tests__|tests?)\/|[.-](?:test|spec)\.[^.]+$/i;
       const priority = (path: string) => (direct.has(path) ? 4 : 0) + (test.test(path) ? 1 : 0);
       candidates.sort((a, b) => priority(b) - priority(a) || a.localeCompare(b));
       if (candidates.length > 64) {sourceGap = true; limitations.add("Related-source search exceeded its 64-file scan limit.");}
       let searchBytes = 512 * 1024;
-      const related: {path: string; text: string; words: Set<string>; targets: Set<string>}[] = [];
+      const related: {path: string; text: string; words: Set<string>; targets: Set<string>; ambiguity?: "formatted" | "lexical" | "unsearchable" | undefined}[] = [];
       for (const path of candidates.slice(0, 64)) {
         const text = await read("head", path);
         if (text === null) continue;
@@ -239,8 +312,8 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
           continue;
         }
         searchBytes -= size;
-        const names = sourceNames(text);
-        related.push({path, text, words: names.words, targets: new Set(names.imports
+        const names = extract({path, text});
+        related.push({path, text, words: names.words, ambiguity:names.ambiguity, targets: new Set(names.imports
           .map(specifier => localTarget(path, specifier, targets)).filter(target => target !== undefined))});
       }
       const pool = [...seeds.filter(file => file.ref === "head"), ...related].filter(file => compilerSourcePath(file.path));
@@ -271,12 +344,15 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
         const next = related.filter(file => !selected.has(file.path) && (direct.has(file.path)
           || [...file.targets].some(target => selected.has(target))
           || related.some(caller => selected.has(caller.path) && caller.targets.has(file.path))
-          || (depth === 0 && [...fallbackSymbols].some(symbol => file.words.has(symbol)))));
+          || (depth === 0 && [...(file.path.toLowerCase().endsWith(".py") ? symbols : fallbackSymbols)].some(symbol => file.words.has(symbol)))));
         for (const file of next) selected.add(file.path);
       }
       for (const path of compilerSelected) selected.add(path);
       for (const file of related.sort((a, b) => Number(compilerSelected.has(b.path)) - Number(compilerSelected.has(a.path)))) {
-        if (selected.has(file.path)) await add("head", file.path, false);
+        if (selected.has(file.path)) {
+          if (file.ambiguity) gapForPython();
+          await add("head", file.path, false);
+        }
       }
     }
   } catch {
