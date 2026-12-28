@@ -90,8 +90,8 @@ test("package manifests are bounded non-citable peers with pinned add, modify an
 });
 
 test("unsafe manifests and other JSON continue to fail closed without leaking contents", async () => {
-  for (const variant of ["other-json", "lockfile", "sensitive", "npm-token", "oversized", "unavailable", "rename", "copy", "missing", "wrong-case"] as const) {
-    const f=fixture(), path=variant === "other-json" ? "settings.json" : variant === "lockfile" ? "package-lock.json"
+  for (const variant of ["other-json", "other-lockfile", "sensitive", "npm-token", "oversized", "unavailable", "rename", "copy", "missing", "wrong-case"] as const) {
+    const f=fixture(), path=variant === "other-json" ? "settings.json" : variant === "other-lockfile" ? "npm-shrinkwrap.json"
       : variant === "wrong-case" ? "Package.json" : "app/package.json";
     f.snapshot.changes.push({path,status:"modified"});
     f.before[path]='{"version":"1.0.0"}'; f.after[path]='{"version":"2.0.0"}';
@@ -106,6 +106,59 @@ test("unsafe manifests and other JSON continue to fail closed without leaking co
     const result=await collectChangedPeers(f.snapshot,f.context);
     assert.equal(result.proof,undefined,variant);
     assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|private diagnostic/);
+  }
+});
+
+test("small npm lockfiles are non-citable peers with pinned add, modification and deletion", async () => {
+  for (const version of [1,2,3]) for (const status of ["added", "modified", "deleted"] as const) {
+    const f=fixture(), path="app/package-lock.json";
+    const lock=(revision:number)=>JSON.stringify({name:"fixture",lockfileVersion:version,version:`1.0.${revision}`,
+      dependencies:{example:{version:"1.0.0",resolved:"https://registry.npmjs.org/example/-/example-1.0.0.tgz"}}});
+    f.snapshot.changes.push({path,status});
+    if (status !== "added") f.before[path]=lock(1);
+    if (status !== "deleted") f.after[path]=lock(2);
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.ok(result.proof, `${version} ${status}`);
+    assert.deepEqual(readChangedPeers(result.proof,f.snapshot,f.context)?.[3],{path,status,
+      before:status === "added" ? null : f.before[path],after:status === "deleted" ? null : f.after[path]});
+    f.context.push({path,ref:"head",sha:head,changed:true,text:f.after[path] ?? ""});
+    assert.equal(readChangedPeers(result.proof,f.snapshot,f.context),undefined);
+    assert.equal((await collectChangedPeers(f.snapshot,f.context)).proof,undefined);
+  }
+});
+
+test("lockfile screening rejects private or ambiguous locations and decoded secrets on both revisions", async () => {
+  const unsafe = [
+    '"https://private.example/pkg/-/pkg-1.tgz"',
+    '"https://registry.npmjs.org/pkg/-/pkg-1.tgz?token=synthetic-private-value"',
+    '"https://registry.npmjs.org/pkg/-/pkg-1.tgz#synthetic-private-value"',
+    '"https://user:synthetic-private-value@registry.npmjs.org/pkg/-/pkg-1.tgz"',
+    '"https://registry.npmjs.org:443/pkg/-/pkg-1.tgz"',
+    '"https://registry.npmjs.org/pkg%2f-/%70kg-1.tgz"',
+    '"git+ssh://git@example.invalid/pkg"', '"file:../local"', '"workspace:*"', '"../local"',
+    '"https://registry.npmjs.org.example.invalid/pkg/-/pkg-1.tgz"',
+    String.raw`"https://user\u003apass@registry.npmjs.org/pkg/-/pkg-1.tgz"`,
+  ];
+  for (const resolution of unsafe) for (const side of ["before","after"] as const) {
+    const f=fixture(), path="package-lock.json";
+    f.snapshot.changes.push({path,status:"modified"});
+    f.before[path]='{"lockfileVersion":3}'; f.after[path]='{"lockfileVersion":3}';
+    f[side][path]=`{"lockfileVersion":3,"packages":{"node_modules/x":{"resolved":${resolution}}}}`;
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.equal(result.proof,undefined,resolution);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|private\.example|example\.invalid/);
+  }
+  for (const text of [String.raw`{"lockfileVersion":3,"_\u0061uthToken":"synthetic-private-value","_authToken":"replacement"}`,
+    String.raw`{"lockfileVersion":1,"lockfile\u0056ersion":3}`,
+    '{"lockfileVersion":3,"description":"//registry.corp.example/internal"}',
+    String.raw`{"lockfileVersion":3,"description":"\\\\registry.corp.example\\internal"}`,
+    '{"lockfileVersion":3,"packages":{"x":{"resolved":false}}}', '{"lockfileVersion":3,"packages":{"x":{"link":true}}}',
+    '{"lockfileVersion":4}', '{"lockfileVersion":3,"broken":']) for (const side of ["before","after"] as const) {
+    const f=fixture(), path="package-lock.json";
+    f.snapshot.changes.push({path,status:"modified"}); f.before[path]='{"lockfileVersion":3}'; f.after[path]='{"lockfileVersion":3}'; f[side][path]=text;
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.equal(result.proof,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|replacement/);
   }
 });
 
