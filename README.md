@@ -82,6 +82,8 @@ The single-repository control pilot accepts direct `@Perry review` comments in a
 
 Explicit questions such as "Which files changed in this PR?" use the pinned Git change inventory without a model call. Counts describe changed path entries, so a rename has source and destination entries. Sensitive names and oversized lists may be withheld. Issue comments do not have a PR inventory. Paired runners check native Claude login when a job needs the model.
 
+Semantic PR comparisons currently support one named, modified source file with exactly one changed nonblank line. Broader, multipart, added, deleted, or renamed-file comparisons return an unavailable answer. The pinned merge-base and head excerpts do not establish the behavior of the whole PR.
+
 Configure the pilot as described in [GitHub control](docs/github-control.md), then start it from this checkout:
 
 ```sh
