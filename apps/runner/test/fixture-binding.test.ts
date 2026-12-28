@@ -72,6 +72,19 @@ test("offline scoring checks named snapshot refs without claiming execution", {t
   assert.equal(output.cases[0].status,"invalid");
   assert.equal(output.cases[0].missedRootProxies,0);
 
+  for (const change of [{status:"added"}, {status:"added",previousPath:"old-cart.mjs"},
+    {status:"added",previousPath:"old-cart.mjs",copied:true}]) {
+    const alteredMetadata=JSON.parse(reviewed.stdout);
+    Object.assign(alteredMetadata.assessment.snapshot.changes[0],change);
+    writeFileSync(artifactPath,JSON.stringify(alteredMetadata));
+    runResult=run(scorer,[manifestPath]);
+    assert.equal(runResult.status,1,runResult.stderr);
+    output=JSON.parse(runResult.stdout);
+    assert.equal(output.cases[0].snapshotRefsMatch,true);
+    assert.equal(output.cases[0].changedPathsMatch,true);
+    assert.equal(output.cases[0].status,"invalid");
+  }
+
   artifact.assessment.snapshot.base="c".repeat(40);
   writeFileSync(artifactPath,JSON.stringify(artifact));
   runResult=run(scorer,[manifestPath]);
@@ -90,4 +103,31 @@ test("offline scoring checks named snapshot refs without claiming execution", {t
     assert.equal(output.cases[0].snapshotRefsMatch,null);
     assert.equal(output.cases[0].missedRootProxies,0);
   }
+});
+
+test("offline scoring accepts an authentic rename and rejects altered rename metadata", {timeout:180000}, t => {
+  const root=mkdtempSync(join(tmpdir(),"perry-rename-binding-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}));
+  const run=(command:string,args:string[])=>spawnSync(process.execPath,[command,...args],{
+    encoding:"utf8",env,windowsHide:true,timeout:120000,maxBuffer:10*1024*1024,
+  });
+  const reviewed=run(fixture,["manifest-move","--json"]);
+  assert.equal(reviewed.status,0,reviewed.stderr);
+  const artifact=JSON.parse(reviewed.stdout);
+  const renamed=artifact.assessment.snapshot.changes.find((item:{previousPath?:string})=>item.previousPath);
+  assert.ok(renamed);
+  const artifactPath=join(root,"artifact.json"), manifestPath=join(root,"manifest.json");
+  writeFileSync(manifestPath,JSON.stringify({version:1,cases:[{name:"manifest-move",file:"artifact.json"}]}));
+  writeFileSync(artifactPath,JSON.stringify(artifact));
+  let result=run(scorer,[manifestPath]);
+  assert.equal(result.status,0,result.stderr);
+  assert.notEqual(JSON.parse(result.stdout).cases[0].status,"invalid");
+  renamed.previousPath="different/package.json";
+  writeFileSync(artifactPath,JSON.stringify(artifact));
+  result=run(scorer,[manifestPath]);
+  assert.equal(result.status,1,result.stderr);
+  const output=JSON.parse(result.stdout).cases[0];
+  assert.equal(output.snapshotRefsMatch,true);
+  assert.equal(output.changedPathsMatch,true);
+  assert.equal(output.status,"invalid");
 });

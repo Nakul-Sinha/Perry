@@ -5,6 +5,8 @@ import {MAX_ASSESSMENT_BYTES, parseAssessment, renderAssessment} from "../../pac
 import {comparisonExpectations} from "../fixtures/expectations.ts";
 import {prepareFixture} from "../fixtures/repository.ts";
 import {assessCase, summarize, type CaseResult} from "./static-baseline.ts";
+import {openSnapshot} from "../../apps/runner/src/snapshot.ts";
+import type {Snapshot} from "../../apps/runner/src/contracts.ts";
 
 const manifestLimit = 64 * 1024;
 const reportLimit = MAX_ASSESSMENT_BYTES + 1024 * 1024;
@@ -53,7 +55,17 @@ function readBounded(path:string, limit:number): {text:string; size:number} {
   } finally {closeSync(fd);}
 }
 
-function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]; snapshotRefsMatch:(boolean | null)[]; changedPathsMatch:(boolean | null)[]} {
+export function sameInventory(actual:Snapshot["changes"], expected:Snapshot["changes"]): boolean {
+  if (actual.length !== expected.length || new Set(actual.map(item => item.path)).size !== actual.length
+    || new Set(expected.map(item => item.path)).size !== expected.length) return false;
+  const byPath = new Map(expected.map(item => [item.path,item]));
+  return actual.every(item => {
+    const peer = byPath.get(item.path);
+    return !!peer && item.status === peer.status && item.previousPath === peer.previousPath && item.copied === peer.copied;
+  });
+}
+
+async function evaluate(paths:string): Promise<{cases:CaseResult[]; statuses:string[]; snapshotRefsMatch:(boolean | null)[]; changedPathsMatch:(boolean | null)[]}> {
   const manifestPath = resolve(paths);
   const root = realpathSync(dirname(manifestPath));
   const manifest = readBounded(manifestPath,manifestLimit).text;
@@ -90,11 +102,24 @@ function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]; snapsho
       // Reconstruct only fixed local fixture inputs. Matching refs establish
       // consistency with that fixture, not that the submitted report is honest.
       const fixture = prepareFixture(expected.name, {deadline});
-      let matches: boolean;
+      let matches = false, inventory:Snapshot["changes"] | undefined;
       try {
         const snapshot = assessment.snapshot;
         matches = snapshot !== null && snapshot.base === fixture.base && snapshot.head === fixture.head
           && snapshot.merge_base === fixture.base;
+        if (matches) {
+          const remaining = Math.floor(deadline - performance.now());
+          if (remaining < 1) throw new Error();
+          const pinned = await openSnapshot(fixture.dir,fixture.base,fixture.head,AbortSignal.timeout(remaining));
+          if (pinned.base !== fixture.base || pinned.head !== fixture.head || pinned.merge_base !== fixture.base) throw new Error();
+          inventory = pinned.changes;
+        }
+      } catch {
+        if (matches) {
+          statuses.push("invalid"); snapshotRefsMatch.push(true); changedPathsMatch.push(null);
+          cases.push(assessCase(expected,"","Fixture inventory was unavailable."));
+          continue;
+        }
       } finally {fixture.dispose();}
       if (!matches) {
         statuses.push("invalid"); snapshotRefsMatch.push(false); changedPathsMatch.push(null);
@@ -107,6 +132,11 @@ function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]; snapsho
       } catch {
         statuses.push("invalid"); snapshotRefsMatch.push(true); changedPathsMatch.push(false);
         cases.push(assessCase(expected,"","Assessment inventory did not match the fixture."));
+        continue;
+      }
+      if (!inventory || !assessment.snapshot || !sameInventory(assessment.snapshot.changes,inventory)) {
+        statuses.push("invalid"); snapshotRefsMatch.push(true); changedPathsMatch.push(true);
+        cases.push(assessCase(expected,"","Assessment change metadata did not match the fixture."));
         continue;
       }
       const rendered = renderAssessment(assessment);
@@ -126,10 +156,10 @@ function evaluate(paths:string): {cases:CaseResult[]; statuses:string[]; snapsho
   return {cases,statuses,snapshotRefsMatch,changedPathsMatch};
 }
 
-export function main(args:string[]): number {
+export async function main(args:string[]): Promise<number> {
   if (args.length !== 1) {console.error(invalid); return 2;}
   try {
-    const {cases,statuses,snapshotRefsMatch,changedPathsMatch} = evaluate(args[0]!);
+    const {cases,statuses,snapshotRefsMatch,changedPathsMatch} = await evaluate(args[0]!);
     const totals = summarize(cases);
     const output = {
       version:2, mode:"offline-development", selection:cases.length === comparisonExpectations.length ? "all" : "subset",
@@ -158,5 +188,5 @@ export function main(args:string[]): number {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }
