@@ -73,6 +73,22 @@ test("real Git peer records contain pinned modifications and verified additions 
   assert.equal((await collectChangedPeers(snapshot, [context[1]!])).proof, undefined);
 });
 
+test("a committed small npm lockfile is pinned and never taken from the dirty worktree", async t => {
+  const {repo, base} = repository(t, "clean");
+  const env = {PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, GIT_CONFIG_GLOBAL:"/dev/null", GIT_CONFIG_NOSYSTEM:"1"};
+  const git = (...args:string[]) => execFileSync("git", ["-C",repo,...args], {env,encoding:"utf8",windowsHide:true}).trim();
+  const text = '{"lockfileVersion":3,"packages":{"node_modules/example":{"version":"1.0.0","resolved":"https://registry.npmjs.org/example/-/example-1.0.0.tgz"}}}';
+  writeFileSync(join(repo,"package-lock.json"),text);
+  git("add","package-lock.json"); git("commit","-qm","record lockfile"); const head=git("rev-parse","HEAD");
+  writeFileSync(join(repo,"package-lock.json"),'DIRTY_FIXTURE_NOT_PINNED');
+  const snapshot=await openSnapshot(repo,base,head), context=selected(snapshot.merge_base,head);
+  const result=await collectChangedPeers(snapshot,context);
+  assert.ok(result.proof);
+  assert.deepEqual(readChangedPeers(result.proof,snapshot,context)?.find(peer=>peer.path === "package-lock.json"),
+    {path:"package-lock.json",status:"added",before:null,after:text});
+  assert.doesNotMatch(JSON.stringify(readChangedPeers(result.proof,snapshot,context)),/DIRTY_FIXTURE_NOT_PINNED/);
+});
+
 for (const fixture of ["sensitive", "oversized", "binary", "nonregular", "budget"] as const) {
   test(`real Git ${fixture} peer source fails closed without disclosing contents`, async t => {
     const {repo, base, head} = repository(t, fixture);
