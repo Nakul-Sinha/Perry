@@ -25,11 +25,77 @@ function literal(text: string) {
   return fence + " " + line + " " + fence;
 }
 
-export async function answerQuestion(snapshot: Snapshot, question: string, model?: string, connect = anthropicBackend, policy?: RepositoryPolicy, signal?: AbortSignal) {
+// Only direct, single-purpose inventory requests use Git metadata as the answer.
+function inventoryQuestion(question: string): "list" | "count" | undefined {
+  const text = question.trim().toLowerCase().replace(/[?!]+$/, "").replace(/\s+/g, " ");
+  const scope = "(?: (?:in|on|by|for) (?:this|the) (?:pr|pull request|change))?";
+  if (new RegExp("^how many files (?:(?:were|are|have been) )?changed" + scope + "$").test(text)) return "count";
+  if (new RegExp("^(?:which|what) files (?:(?:were|are|have been) )?changed" + scope + "$").test(text)
+    || /^(?:which|what) files did (?:this|the) (?:pr|pull request|change) change$/.test(text)
+    || new RegExp("^(?:please )?(?:list|show)(?: me)? (?:the )?(?:changed files|files (?:that )?(?:(?:were|are) )?changed)" + scope + "$").test(text)) return "list";
+}
+
+function inventoryPathValid(path: unknown): path is string {
+  return typeof path === "string" && !!path && path.length <= 4096 && !path.startsWith("/")
+    && !/[\\:\x00-\x1f\x7f\p{Cf}\u2028\u2029\uD800-\uDFFF]/u.test(path)
+    && path.split("/").every(part => !!part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
+}
+
+function inventoryPath(path: string): boolean {
+  if (sensitive(path)) return false;
+  const excluded = /^(?:node_modules|vendor|dist|build|coverage|generated|evals?|evaluation|fixtures?)$/i;
+  const privateName = /(?:^|[._-])(?:credentials?|secrets?|passwords?|passwd|(?:api|access|auth|private)[_-]?(?:keys?|tokens?))(?=$|[._-])/i;
+  return path.split("/").every(part => !part.startsWith(".") && !excluded.test(part) && !privateName.test(part));
+}
+
+function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
+  const unavailable = "## Perry answer\n\nThe pinned changed-path inventory could not be verified.";
+  const id = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+  if (!id.test(snapshot.merge_base) || !id.test(snapshot.head) || snapshot.merge_base.length !== snapshot.head.length
+    || !Array.isArray(snapshot.changes) || snapshot.changes.length > 256
+    || (snapshot.merge_base === snapshot.head && snapshot.changes.length !== 0)) return unavailable;
+  const entries = snapshot.changes;
+  const seen = new Set<string>();
+  for (const change of entries) {
+    if (!change || !inventoryPathValid(change.path) || seen.has(change.path)
+      || !["added", "modified", "deleted", "type_changed"].includes(change.status)
+      || (change.previousPath !== undefined && (!inventoryPathValid(change.previousPath) || change.status !== "added" || change.previousPath === change.path))
+      || (change.copied !== undefined && (change.copied !== true || !change.previousPath))) return unavailable;
+    seen.add(change.path);
+  }
+  for (const change of entries) if (change.previousPath && !change.copied
+    && !entries.some(other => other.path === change.previousPath && other.status === "deleted")) return unavailable;
+  const heading = "## Perry answer\n\nChanged path entries between merge base " + literal(snapshot.merge_base)
+    + " and head " + literal(snapshot.head) + ": " + entries.length + ".\n\nRename sources and destinations count as separate path entries.";
+  if (kind === "count" || !entries.length) return heading;
+  const lines: string[] = [];
+  let withheld = 0, truncated = 0, bytes = Buffer.byteLength(heading);
+  for (const change of entries) {
+    if (!inventoryPath(change.path) || (change.previousPath !== undefined && !inventoryPath(change.previousPath))) {withheld++; continue;}
+    const verb = change.previousPath ? (change.copied ? "Copied" : "Renamed")
+      : ({added:"Added", modified:"Modified", deleted:"Deleted", type_changed:"Type changed"} as const)[change.status];
+    const line = "- " + verb + " " + literal(change.path) + (change.previousPath ? " from " + literal(change.previousPath) : "");
+    const size = Buffer.byteLength(line) + 1;
+    if (lines.length >= 20 || bytes + size > 5800) {truncated++; continue;}
+    lines.push(line); bytes += size;
+  }
+  const omitted = withheld || truncated ? "\n\n" + withheld + " path entries withheld by the privacy filter; " + truncated + " omitted by display limits." : "";
+  return heading + (lines.length ? "\n\n" + lines.join("\n") : "") + omitted;
+}
+
+export async function answerQuestion(snapshot: Snapshot, question: string, model?: string, connect = anthropicBackend, policy?: RepositoryPolicy, signal?: AbortSignal,
+  scope: "issue" | "comparison" = "comparison") {
   signal?.throwIfAborted();
   const heading = "## Perry answer\n\nReviewed commit " + literal(snapshot.head) + ".";
   const unable = heading + "\n\nThe available source did not establish an answer. Try a symbol, filename or more specific question.";
   if (!question.trim() || question.length > 1600 || sensitive(question)) return unable;
+  const inventory = inventoryQuestion(question);
+  if (inventory) {
+    if (scope === "issue") return "## Perry answer\n\nA pull request change inventory is unavailable for an issue. Ask this question on a pull request.";
+    const answer = inventoryAnswer(snapshot, inventory);
+    signal?.throwIfAborted();
+    return answer;
+  }
   const historical = historicalQuestion(question);
   const terms = [...new Set(question.toLowerCase().match(/[a-z0-9_$][a-z0-9_$.-]*/g) ?? [])]
     .map(term => term.replace(/[.-]+$/, "")).filter(term => term.length > 1 && !stop.has(term)).slice(0, 12);
