@@ -209,7 +209,8 @@ test("repository lifecycle removes only scoped control data and fences reuse", {
         AND objid = hashtext($1)::bigint & 4294967295 AND mode = 'ShareLock'
     `, [repositoryScope(scope)]);
     assert.equal(backend.rowCount, 1);
-    await pool.query("SELECT pg_terminate_backend($1)", [backend.rows[0].pid]);
+    const terminated = await pool.query<{terminated: boolean}>("SELECT pg_terminate_backend($1, 2000) AS terminated", [backend.rows[0].pid]);
+    assert.equal(terminated.rows[0]!.terminated, true);
     await Promise.race([lost, sleep(2000).then(() => assert.fail("Lease loss did not abort."))]);
     assert.equal(lease.signal.aborted, true);
     await lease.close();
