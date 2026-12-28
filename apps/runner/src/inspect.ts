@@ -17,7 +17,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 type Manifest =
   | { kind: "valid"; scripts: Record<string, unknown>; data: Record<string, unknown> }
-  | { kind: "invalid"; line: number | null }
+  | { kind: "invalid"; line: number | null; eof?: boolean }
   | { kind: "unavailable"; reason: string };
 
 function parseManifest(blob: BlobRead): Manifest {
@@ -31,6 +31,11 @@ function parseManifest(blob: BlobRead): Manifest {
     const message = error instanceof SyntaxError ? error.message : "";
     const position = /at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message);
     const offset = position ? Number(position[1]) : null;
+    const eof = offset === text.length || message === "Unexpected end of JSON input";
+    if (eof) {
+      const lastContent = text.trimEnd();
+      return { kind: "invalid", line: lastContent ? lastContent.split("\n").length : null, eof: true };
+    }
     const line = offset !== null && offset < text.length ? text.slice(0, offset).split("\n").length : null;
     return { kind: "invalid", line };
   }
@@ -197,7 +202,8 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
         if (head.line !== null) {
           result.findings.push({
             id: `invalid-json:${path}`, severity: "high", title: "Invalid package manifest JSON",
-            trigger: `Read ${path} with a JSON package manifest parser.`,
+            trigger: head.eof ? `Read ${path} with a JSON package manifest parser. Parsing ends at EOF; the cited line is the nearest nonblank line, not necessarily the cause.`
+              : `Read ${path} with a JSON package manifest parser.`,
             impact: "Consumers cannot parse this package definition.",
             fix: "Restore valid JSON and verify the committed manifest parses.",
             evidence: { sha: snapshot.head, path, line: head.line },
