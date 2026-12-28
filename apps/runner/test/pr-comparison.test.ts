@@ -44,6 +44,40 @@ test("one-sided, foreign or sensitive model responses abstain", async () => {
   }
 });
 
+test("a bounded contiguous block retains exact paired lines and ranges", async () => {
+  const f=fixture("unchanged\n  first = 1\n    second = 2\nlast\n", "unchanged\n  first = 3\n    second = 4\nlast\n");
+  const answer=await answerQuestion(f.snapshot,question,"fixture",()=>async (_role,payload)=>{
+    const data=JSON.parse(payload);
+    assert.deepEqual(data.excerpts.map((item:{line:number; endLine:number; text:string})=>[item.line,item.endLine,item.text]),
+      [[2,3,"  first = 1\n    second = 2"],[2,3,"  first = 3\n    second = 4"]]);
+    return JSON.stringify({answer:"Both assignments changed.",citations:[0,1]});
+  });
+  assert.match(answer,/src\/tax\.py:2-3/g);
+  assert.ok(answer.includes(merge) && answer.includes(head));
+  assert.match(answer,/Both assignments changed/);
+  assert.match(answer,/` 2:   first = 1 `\n  - ` 3:     second = 2 `/);
+  assert.match(answer,/` 2:   first = 3 `\n  - ` 3:     second = 4 `/);
+});
+
+test("block comparisons reject disjoint, inserted, reordered, private and excessive changes", async () => {
+  const cases:[string,string][] = [
+    ["a=1\nkeep\nb=2\n", "a=3\nkeep\nb=4\n"],
+    ["a=1\n", "a=3\ninserted\n"],
+    ["a=1\nb=2\n", "b=2\nc=3\n"],
+    ["a=1\nb=2\n", "b=2 \na=1 \n"],
+    ["password=\"private-value\"\na=1\nb=2\n", "password=\"private-value\"\na=3\nb=4\n"],
+    [Array.from({length:9},(_,i)=>`a${i}=1`).join("\n"), Array.from({length:9},(_,i)=>`a${i}=2`).join("\n")],
+    ["a=1\n\nb=2\n", "a=3\nchanged\nb=4\n"],
+  ];
+  for (const [before,after] of cases) {
+    let invoked=false;
+    const answer=await answerQuestion(fixture(before,after).snapshot,question,"fixture",()=>{invoked=true; throw new Error();});
+    assert.equal(invoked,false);
+    assert.match(answer,/could not be established/);
+    assert.doesNotMatch(answer,/private-value/);
+  }
+});
+
 test("common PR-scope file comparisons use both revisions and intent questions abstain", async () => {
   for (const ask of ["What changed in src/tax.py?", "What is new in src/tax.py?", "How was src/tax.py modified?"]) {
     const f=fixture();
@@ -119,8 +153,8 @@ test("real Git comparison uses the merge base and ignores dirty edits", async t 
   const git=(...args:string[])=>execFileSync("git",["-C",repo,...args],{env,encoding:"utf8",windowsHide:true}).trim();
   git("init","--template=","-q"); git("config","user.name","Fixture"); git("config","user.email","fixture@example.invalid");
   git("config","core.autocrlf","false");
-  writeFileSync(join(repo,"tax.py"),"tax = 0.05\n"); git("add","."); git("commit","-qm","record base"); const ancestor=git("rev-parse","HEAD");
-  writeFileSync(join(repo,"tax.py"),"tax = 0.5\n"); git("add","."); git("commit","-qm","record update"); const tip=git("rev-parse","HEAD");
+  writeFileSync(join(repo,"tax.py"),"# tax settings\ntax = 0.05\nfee = 1\n"); git("add","."); git("commit","-qm","record base"); const ancestor=git("rev-parse","HEAD");
+  writeFileSync(join(repo,"tax.py"),"# tax settings\ntax = 0.5\nfee = 2\n"); git("add","."); git("commit","-qm","record update"); const tip=git("rev-parse","HEAD");
   git("checkout","--detach",ancestor); writeFileSync(join(repo,"other.txt"),"base branch\n");
   git("add","."); git("commit","-qm","advance target"); const target=git("rev-parse","HEAD");
   writeFileSync(join(repo,"tax.py"),"DIRTY_VALUE\n");
@@ -129,5 +163,6 @@ test("real Git comparison uses the merge base and ignores dirty edits", async t 
   assert.ok(answer.includes(ancestor) && answer.includes(tip));
   assert.ok(!answer.includes(target));
   assert.match(answer,/tax = 0\.05/); assert.match(answer,/tax = 0\.5/);
+  assert.match(answer,/tax\.py:2-3/); assert.match(answer,/fee = 1/); assert.match(answer,/fee = 2/);
   assert.doesNotMatch(answer,/DIRTY_VALUE/);
 });
