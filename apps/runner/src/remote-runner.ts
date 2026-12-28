@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { privateCacheDirectory, readRunnerIdentity, type Identity } from "./pair-cli.ts";
-import { selectModel } from "./model-review.ts";
+import { validateNativeClaudeModel } from "./native-claude.ts";
 import { ASSESSMENT_VERSION, RUNNER_PROTOCOL_VERSION, MAX_ASSESSMENT_BYTES, parseAssessment, type CodeAssessment } from "@perry/review";
 
 type Request = {
@@ -176,6 +176,7 @@ export async function runRemote(args: string[]): Promise<void> {
   const {runLocal, approvedModel, approvedCheck} = await import(sibling("local-runner"));
   const model = approvedModel({PERRY_ANTHROPIC_MODEL:values["anthropic-model"], PERRY_OPENAI_MODEL:values["openai-model"],
     PERRY_OPENCODE_CHAT_MODEL:values["opencode-chat-model"], PERRY_CLAUDE_CLI_MODEL:values["claude-cli-model"]});
+  if (model?.provider === "claude-cli") validateNativeClaudeModel(model.model);
   const check = approvedCheck(values.test, values.module, values.source);
   const id = await readRunnerIdentity(values.identity);
   const cache = await privateCacheDirectory(values.cache);
@@ -184,7 +185,6 @@ export async function runRemote(args: string[]): Promise<void> {
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   try {
-    await selectModel(values, stop.signal)?.preflight?.();
     while (!stop.signal.aborted) {
       let delay = 0;
       try {

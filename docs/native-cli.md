@@ -26,7 +26,7 @@ pnpm ask:local --repo /path/to/repo --base FULL_BASE_SHA --head FULL_HEAD_SHA --
 
 The same flag works with `pnpm review:fixture` and `pnpm runner:serve`. A co-located control service selects this route with `PERRY_CLAUDE_CLI_MODEL`. In remote mode, select it on the paired runner. Leave other model settings unset.
 
-Preflight verifies the exact CLI version and native account status before source assessment. An unsupported platform, missing native login or mismatched model produces an explicit incomplete result. There is no automatic API fallback. Native account eligibility and payment remain between the user and the provider. Anthropic documents unmodified native CLI integrations and applicable terms in its [integration guidance](https://code.claude.com/docs/en/legal-and-compliance).
+Preflight verifies the exact CLI version and native account status before model-backed assessment. A paired runner validates the model ID at startup and checks the CLI when a job needs it. Deterministic PR inventory questions do not require a CLI login. An unsupported platform, missing native login or mismatched model produces an explicit incomplete result. There is no automatic API fallback. Native account eligibility and payment remain between the user and the provider. Anthropic documents unmodified native CLI integrations and applicable terms in its [integration guidance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ## Execution boundary
 

@@ -99,6 +99,10 @@ async function execute(args: string[], input: string, signal: AbortSignal, timeo
   }
 }
 
+export function validateNativeClaudeModel(model: string): void {
+  if (!/^claude-[a-z0-9][a-z0-9.-]{0,119}$/.test(model)) throw new NativeClaudeUnavailable("Select an explicit canonical Claude model ID for the native CLI.");
+}
+
 export function nativeClaudeBackend(model: string, signal = new AbortController().signal,
   runtime: ClaudeRuntime = {platform: process.platform, env: process.env, spawn, kill: (pid, mode) => {process.kill(pid, mode);}}) {
   let checked: Promise<void> | undefined;
@@ -107,7 +111,7 @@ export function nativeClaudeBackend(model: string, signal = new AbortController(
   let calls = 0;
   const preflight = () => checked ??= (async () => {
     if (runtime.platform !== "linux") throw new NativeClaudeUnavailable("Native Claude requires Linux or Linux files inside WSL. Windows and other platforms are not verified.");
-    if (!/^claude-[a-z0-9][a-z0-9.-]{0,119}$/.test(model)) throw new NativeClaudeUnavailable("Select an explicit canonical Claude model ID for the native CLI.");
+    validateNativeClaudeModel(model);
     const reported = await execute(["--version"], "", signal, 10_000, runtime);
     if (reported.trim() !== version + " (Claude Code)") throw new NativeClaudeUnavailable("Native Claude requires the tested Claude Code version " + version + ".");
     let status: unknown;
