@@ -73,6 +73,61 @@ test("Markdown additions and deletions require pinned absence on the missing sid
   }
 });
 
+test("package manifests are bounded non-citable peers with pinned add, modify and delete states", async () => {
+  for (const status of ["added", "modified", "deleted"] as const) {
+    const f=fixture(), path="app/package.json";
+    f.snapshot.changes.push({path,status});
+    if (status !== "added") f.before[path]='{"version":"1.0.0"}';
+    if (status !== "deleted") f.after[path]='{"version":"2.0.0"}';
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.ok(result.proof);
+    assert.deepEqual(readChangedPeers(result.proof,f.snapshot,f.context)?.[3], {path,status,
+      before:status === "added" ? null : f.before[path], after:status === "deleted" ? null : f.after[path]});
+    f.context.push({path,ref:"head",sha:head,changed:true,text:f.after[path] ?? ""});
+    assert.equal(readChangedPeers(result.proof,f.snapshot,f.context),undefined);
+    assert.equal((await collectChangedPeers(f.snapshot,f.context)).proof,undefined);
+  }
+});
+
+test("unsafe manifests and other JSON continue to fail closed without leaking contents", async () => {
+  for (const variant of ["other-json", "lockfile", "sensitive", "npm-token", "oversized", "unavailable", "rename", "copy", "missing", "wrong-case"] as const) {
+    const f=fixture(), path=variant === "other-json" ? "settings.json" : variant === "lockfile" ? "package-lock.json"
+      : variant === "wrong-case" ? "Package.json" : "app/package.json";
+    f.snapshot.changes.push({path,status:"modified"});
+    f.before[path]='{"version":"1.0.0"}'; f.after[path]='{"version":"2.0.0"}';
+    if (variant === "sensitive") f.after[path]='{"password":"synthetic-private-value"}';
+    if (variant === "npm-token") f.after[path]='{"config":{"//registry.example/:_authToken":"synthetic-private-value"}}';
+    if (variant === "oversized") f.after[path]="x".repeat(12*1024+1);
+    if (variant === "rename") f.snapshot.changes[4]!.previousPath="old/package.json";
+    if (variant === "copy") f.snapshot.changes[4]!.copied=true;
+    if (variant === "missing") delete f.before[path];
+    const read=f.snapshot.read;
+    if (variant === "unavailable") f.snapshot.read=async (ref,name)=>name === path ? {kind:"unavailable",reason:"private diagnostic"} : read(ref,name);
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.equal(result.proof,undefined,variant);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|private diagnostic/);
+  }
+});
+
+test("manifest screening decodes all JSON strings and checks duplicate keys on both revisions", async () => {
+  for (const text of [
+    String.raw`{"config":{"_\u0061uthToken":"synthetic-private-value"}}`,
+    String.raw`{"_\u0061uthToken":"synthetic-private-value","_authToken":"replacement"}`,
+    String.raw`{"config":{"_\u0070assword":"synthetic-private-value"}}`,
+    String.raw`{"headers":{"\u0041uthorization":"synthetic-private-value"}}`,
+    String.raw`{"url":"https://user:pa\u0073s@example.test"}`,
+    '{"broken":', '[]', 'null',
+  ]) for (const side of ["before","after"] as const) {
+    const f=fixture(), path="package.json";
+    f.snapshot.changes.push({path,status:"modified"});
+    f.before[path]='{"version":"1.0.0"}'; f.after[path]='{"version":"2.0.0"}';
+    f[side][path]=text;
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.equal(result.proof,undefined);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|replacement|example\.test/);
+  }
+});
+
 test("planning, sensitive, oversized, unavailable and forged Markdown peers fail closed", async () => {
   for (const variant of ["default-plan", "custom-plan", "sensitive", "oversized", "unavailable", "forged", "policy-mutation"] as const) {
     const f=fixture(), approved=policy();
