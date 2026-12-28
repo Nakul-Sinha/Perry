@@ -98,7 +98,7 @@ function comparisonQuestion(question:string, scope:"issue" | "comparison"): bool
 
 async function comparisonAnswer(snapshot:Snapshot, question:string, model:string | undefined, connect:typeof anthropicBackend,
   policy:RepositoryPolicy | undefined, signal:AbortSignal | undefined, scope:"issue" | "comparison"):Promise<string> {
-  const unavailable = "## Perry answer\n\nThe requested PR comparison could not be established. This comparison supports one named, modified source file with exactly one changed nonblank line; broader or multipart changes are unavailable.";
+  const unavailable = "## Perry answer\n\nThe requested PR comparison could not be established. This comparison supports one named, modified source file with one contiguous block of up to eight changed nonblank lines and equal line counts; broader or multipart changes are unavailable.";
   if (scope === "issue") return "## Perry answer\n\nA pull request comparison is unavailable for an issue. Ask this question on a pull request.";
   if (/\b(?:why|intent|intention|purpose|impact|consequence|effect|affect|cause|reason|safe|security|performance)\b/i.test(question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file"))) return unavailable;
   const wording = question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file");
@@ -140,12 +140,15 @@ async function comparisonAnswer(snapshot:Snapshot, question:string, model:string
     if (!oldLines.length || oldLines.length !== newLines.length || before.text.endsWith("\n") !== after.text.endsWith("\n")
       || JSON.stringify(before.text.match(/\r?\n/g) ?? []) !== JSON.stringify(after.text.match(/\r?\n/g) ?? [])) return unavailable;
     const changed = oldLines.flatMap((line, index) => line === newLines[index] ? [] : [index]);
-    if (changed.length !== 1) return unavailable;
-    const oldIndex = changed[0]!, newIndex = oldIndex;
-    const oldText = oldLines[oldIndex]!, newText = newLines[newIndex]!;
-    if (!oldText.trim() || !newText.trim() || oldText.length > 280 || newText.length > 280) return unavailable;
-    const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:oldIndex + 1, endLine:oldIndex + 1, text:oldText},
-      {path:change.path, ref:"head", sha:refs.head, line:newIndex + 1, endLine:newIndex + 1, text:newText}];
+    if (!changed.length || changed.length > 8 || changed.some((line, index) => line !== changed[0]! + index)) return unavailable;
+    const first = changed[0]!, end = changed.at(-1)!;
+    const oldBlock = oldLines.slice(first, end + 1), newBlock = newLines.slice(first, end + 1);
+    if ([...oldBlock, ...newBlock].some(line => !line.trim() || line.length > 280)
+      || oldBlock.some(line => newBlock.some(other => line.replace(/\s/g, "") === other.replace(/\s/g, "")))) return unavailable;
+    const oldText = oldBlock.join("\n"), newText = newBlock.join("\n");
+    if (Buffer.byteLength(oldText) > 1400 || Buffer.byteLength(newText) > 1400) return unavailable;
+    const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:first + 1, endLine:end + 1, text:oldText},
+      {path:change.path, ref:"head", sha:refs.head, line:first + 1, endLine:end + 1, text:newText}];
     let message = "Pinned source near the first textual difference";
     if (model) {
       const raw = await connect(model)("question", JSON.stringify({question, comparison:true, excerpts,
@@ -161,8 +164,9 @@ async function comparisonAnswer(snapshot:Snapshot, question:string, model:string
         || (answer.historyCitations !== undefined && (!Array.isArray(answer.historyCitations) || answer.historyCitations.length))) return unavailable;
       message = literal(answer.answer);
     }
-    return "## Perry answer\n\n" + message + "\n\n" + excerpts.map(item => "- " + literal(item.path + ":" + item.line)
-      + " at " + literal(item.ref + " " + item.sha) + " " + literal(item.text)).join("\n")
+    return "## Perry answer\n\n" + message + "\n\n" + excerpts.map(item => "- " + literal(item.path + ":" + item.line + (item.endLine === item.line ? "" : "-" + item.endLine))
+      + " at " + literal(item.ref + " " + item.sha) + (item.line === item.endLine ? " " + literal(item.text)
+        : "\n" + item.text.split("\n").map((line, index) => "  - " + literal(String(item.line + index) + ": " + line)).join("\n"))).join("\n")
       + "\n\nOnly one short region per revision is shown; other changes and behavior may be omitted.";
   } catch {
     signal?.throwIfAborted();
