@@ -112,7 +112,8 @@ test("preflight rejects incompatible versions, other authentication and malforme
         ...(event === "data" && args.includes(stage === "version" ? "--version" : "status") ? [Buffer.from(output!)] : values))) as typeof emit;
       return proc;
     }) as ClaudeRuntime["spawn"];
-    await assert.rejects(nativeClaudeBackend(model, undefined, child.runtime).preflight(), /version|login/);
+    await assert.rejects(nativeClaudeBackend(model, undefined, child.runtime).complete("system", "payload"), /version|login/);
+    assert.ok(child.calls.every(call => call.args.includes("--version") || call.args.includes("status")));
     assert.ok(child.calls.every(call => !existsSync(String(call.options.cwd))));
   }
 });
