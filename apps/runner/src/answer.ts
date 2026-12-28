@@ -83,6 +83,93 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
   return heading + (lines.length ? "\n\n" + lines.join("\n") : "") + omitted;
 }
 
+// Only explicit pull-request comparisons use this route. Earlier history is a
+// different question and must never be treated as the current PR delta.
+function comparisonQuestion(question:string, scope:"issue" | "comparison"): boolean {
+  const wording = question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file");
+  const multipart = (wording.match(/\?/g)?.length ?? 0) > 1 || /\b(?:and|also|plus|then)\b/i.test(wording.replace(/before and after/ig, "comparison"));
+  const explicit = /\b(?:pr|pull request|this change)\b/i.test(wording);
+  const implicit = scope === "comparison" && /[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/i.test(question);
+  return (explicit || implicit)
+    && (/\b(?:chang(?:e|ed|es)|modif(?:y|ied|ies)|differ(?:ence|ent)?|compar(?:e|ison)|before and after|new)\b/i.test(wording)
+      || (explicit && /\b(?:did|does)\b/i.test(wording)))
+    && (multipart || !/\b(?:history|historical|previously|earlier|prior to|before (?:this|the) (?:pr|pull request|change))\b/i.test(wording));
+}
+
+async function comparisonAnswer(snapshot:Snapshot, question:string, model:string | undefined, connect:typeof anthropicBackend,
+  policy:RepositoryPolicy | undefined, signal:AbortSignal | undefined, scope:"issue" | "comparison"):Promise<string> {
+  const unavailable = "## Perry answer\n\nThe requested PR comparison could not be established. This comparison supports one named, modified source file with exactly one changed nonblank line; broader or multipart changes are unavailable.";
+  if (scope === "issue") return "## Perry answer\n\nA pull request comparison is unavailable for an issue. Ask this question on a pull request.";
+  if (/\b(?:why|intent|intention|purpose|impact|consequence|effect|affect|cause|reason|safe|security|performance)\b/i.test(question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file"))) return unavailable;
+  const wording = question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file");
+  if ((wording.match(/\?/g)?.length ?? 0) > 1 || /\b(?:and|also|plus|then)\b/i.test(wording.replace(/before and after/ig, "comparison"))) return unavailable;
+  const id = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+  if (!id.test(snapshot.merge_base) || !id.test(snapshot.head) || snapshot.merge_base.length !== snapshot.head.length
+    || snapshot.merge_base === snapshot.head || !Array.isArray(snapshot.changes) || snapshot.changes.length > 256) return unavailable;
+  const original = snapshot.changes.map(change => ({...change}));
+  if (original.some(change => !inventoryPathValid(change.path)) || new Set(original.map(change => change.path)).size !== original.length) return unavailable;
+  const named = question.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi) ?? [];
+  const tokens = [...new Set(named)];
+  if (tokens.length !== 1) return unavailable;
+  const target = tokens[0]!;
+  const matches = original.filter(change => change.path === target || (!target.includes("/") && change.path.split("/").at(-1) === target));
+  if (matches.length !== 1) return unavailable;
+  const change = matches[0]!;
+  if (change.status !== "modified" || change.previousPath || change.copied || !inventoryPath(change.path)
+    || !questionPath(change.path, policy) || (policy && isPlanningPath(change.path, policy))) return unavailable;
+  const refs = {head:snapshot.head, merge_base:snapshot.merge_base, read:snapshot.read};
+  const same = () => snapshot.head === refs.head && snapshot.merge_base === refs.merge_base && snapshot.read === refs.read
+    && snapshot.changes.length === original.length && snapshot.changes.every((item, index) => {
+      const expected = original[index]!;
+      return item.path === expected.path && item.status === expected.status && item.previousPath === expected.previousPath && item.copied === expected.copied;
+    });
+  try {
+    signal?.throwIfAborted();
+    const before = await snapshot.read("merge_base", change.path);
+    signal?.throwIfAborted();
+    const after = await snapshot.read("head", change.path);
+    signal?.throwIfAborted();
+    if (!same() || before.kind !== "text" || after.kind !== "text" || sensitive(before.text) || sensitive(after.text)
+      || Buffer.byteLength(before.text) > 8192 || Buffer.byteLength(after.text) > 8192
+      || /\r(?!\n)|[\u2028\u2029]/u.test(before.text + after.text)) return unavailable;
+    const oldLines = before.text.split(/\r?\n/), newLines = after.text.split(/\r?\n/);
+    if (oldLines.at(-1) === "") oldLines.pop();
+    if (newLines.at(-1) === "") newLines.pop();
+    if (before.text === after.text) return "## Perry answer\n\nThe pinned file has no textual differences between merge base "
+      + literal(refs.merge_base) + " and head " + literal(refs.head) + ": " + literal(change.path) + ".";
+    if (!oldLines.length || oldLines.length !== newLines.length || before.text.endsWith("\n") !== after.text.endsWith("\n")
+      || JSON.stringify(before.text.match(/\r?\n/g) ?? []) !== JSON.stringify(after.text.match(/\r?\n/g) ?? [])) return unavailable;
+    const changed = oldLines.flatMap((line, index) => line === newLines[index] ? [] : [index]);
+    if (changed.length !== 1) return unavailable;
+    const oldIndex = changed[0]!, newIndex = oldIndex;
+    const oldText = oldLines[oldIndex]!, newText = newLines[newIndex]!;
+    if (!oldText.trim() || !newText.trim() || oldText.length > 280 || newText.length > 280) return unavailable;
+    const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:oldIndex + 1, endLine:oldIndex + 1, text:oldText},
+      {path:change.path, ref:"head", sha:refs.head, line:newIndex + 1, endLine:newIndex + 1, text:newText}];
+    let message = "Pinned source near the first textual difference";
+    if (model) {
+      const raw = await connect(model)("question", JSON.stringify({question, comparison:true, excerpts,
+        contextLimitations:["Only one short region per revision is supplied; other changes and behavior may be omitted."]}));
+      signal?.throwIfAborted();
+      if (!same() || Buffer.byteLength(raw) > 8000) return unavailable;
+      const reply:unknown = JSON.parse(raw);
+      if (!reply || typeof reply !== "object" || Array.isArray(reply)) return unavailable;
+      const answer = reply as Record<string,unknown>, citations = answer.citations;
+      if (typeof answer.answer !== "string" || !answer.answer.trim() || answer.answer.length > 1000 || sensitive(answer.answer)
+        || !Array.isArray(citations) || !citations.every(index => index === 0 || index === 1)
+        || !citations.includes(0) || !citations.includes(1)
+        || (answer.historyCitations !== undefined && (!Array.isArray(answer.historyCitations) || answer.historyCitations.length))) return unavailable;
+      message = literal(answer.answer);
+    }
+    return "## Perry answer\n\n" + message + "\n\n" + excerpts.map(item => "- " + literal(item.path + ":" + item.line)
+      + " at " + literal(item.ref + " " + item.sha) + " " + literal(item.text)).join("\n")
+      + "\n\nOnly one short region per revision is shown; other changes and behavior may be omitted.";
+  } catch {
+    signal?.throwIfAborted();
+    return unavailable;
+  }
+}
+
 export async function answerQuestion(snapshot: Snapshot, question: string, model?: string, connect = anthropicBackend, policy?: RepositoryPolicy, signal?: AbortSignal,
   scope: "issue" | "comparison" = "comparison") {
   signal?.throwIfAborted();
@@ -96,6 +183,7 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     signal?.throwIfAborted();
     return answer;
   }
+  if (comparisonQuestion(question, scope)) return comparisonAnswer(snapshot, question, model, connect, policy, signal, scope);
   const historical = historicalQuestion(question);
   const terms = [...new Set(question.toLowerCase().match(/[a-z0-9_$][a-z0-9_$.-]*/g) ?? [])]
     .map(term => term.replace(/[.-]+$/, "")).filter(term => term.length > 1 && !stop.has(term)).slice(0, 12);

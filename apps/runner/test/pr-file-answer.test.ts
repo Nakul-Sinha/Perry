@@ -108,8 +108,8 @@ test("cancelled inventory requests throw before source or model access", async (
   await assert.rejects(answerQuestion(fixture([{path:"a.py",status:"modified"}]), "Which files changed in this PR?", "fixture", noModel, undefined, canceled.signal), {name:"AbortError"});
 });
 
-test("semantic, status-filtered and multipart requests use normal source Q&A", async () => {
-  for (const question of ["Which files changed in this PR and why was subtotal modified?", "Which modified files mention subtotal?", "How does subtotal work?", "How many files changed in this commit?"]) {
+test("semantic, status-filtered and commit requests use normal source Q&A", async () => {
+  for (const question of ["Which modified files mention subtotal?", "How does subtotal work?", "How many files changed in this commit?"]) {
     const snapshot:Snapshot = {base, merge_base:mergeBase, head, changes:[{path:"invoice.py",status:"modified"}],
       listPaths:async () => ["invoice.py"], read:async () => ({kind:"text",text:"def subtotal(): return 42 # changed commit\n"})};
     let invoked = 0;
