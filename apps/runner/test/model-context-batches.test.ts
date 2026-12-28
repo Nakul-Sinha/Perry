@@ -18,15 +18,15 @@ function fixture(before: Record<string, string>, after: Record<string, string>, 
 }
 const emptyReply = async () => JSON.stringify({candidates:[], incomplete:false});
 const modified = (count: number) => {
-  const before = Object.fromEntries(Array.from({length:count}, (_, i) => [`file${i}.py`, `function name${i}() { return 1; }`]));
-  const after = Object.fromEntries(Array.from({length:count}, (_, i) => [`file${i}.py`, `function name${i}() { return 2; }`]));
+  const before = Object.fromEntries(Array.from({length:count}, (_, i) => [`file${i}.py`, `def name${i}():\n    return 1\n`]));
+  const after = Object.fromEntries(Array.from({length:count}, (_, i) => [`file${i}.py`, `def name${i}():\n    return 2\n`]));
   return {before, after, changes:Object.keys(before).map(path => ({path, status:"modified" as const}))};
 };
 
 test("batch slices retain pinned refs and withhold other changed sources", async () => {
   const data = modified(7);
-  data.after["file0.py"] = "import {name6} from './file6.py';\nfunction name0() { return name6(); }";
-  data.before["support.py"] = data.after["support.py"] = "import {name0} from './file0.py';\nname0();";
+  data.after["file0.py"] = "from file6 import name6\ndef name0():\n    return name6()\n";
+  data.before["support.py"] = data.after["support.py"] = "from file0 import name0\nname0()\n";
   const first = fixture(data.before, data.after, data.changes);
   const one = await collectContext(first.snapshot);
   assert.equal(one.hasMoreChanged, true);

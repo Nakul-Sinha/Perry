@@ -196,6 +196,8 @@ Bounded multi-batch review merged in [#60](https://github.com/Nakul-Sinha/Perry/
 
 JavaScript declaration summaries merged in [#61](https://github.com/Nakul-Sinha/Perry/pull/61) at `3a6c958` after independent audit and current-head CI. They describe eligible `.js` syntax without asserting runtime module mode.
 
-The active checkout is `~/.codex/worktrees/perry-ts-syntax/Perry`, branch `codex/check-typescript-syntax`. It adds a bounded TypeScript 6.0.3 syntax observation for eligible pinned `.ts` and `.tsx` changes. Observations remain incomplete and do not establish project compiler compatibility or a confirmed build failure. Independent audit and current-head CI remain required before merge.
+Provisional TypeScript syntax observations merged in [#62](https://github.com/Nakul-Sinha/Perry/pull/62) at `99ce3d0` after independent audit and current-head CI. They do not establish project compiler compatibility or a confirmed build failure.
+
+The active checkout is `~/.codex/worktrees/perry-python-context/Perry`, branch `codex/retrieve-python-callers`. It adds bounded lexical retrieval hints for Python functions and classes without claiming runtime reachability. Ambiguous source remains an explicit limitation. Independent audit and current-head CI remain required before merge.
 
 The active disposable PostgreSQL fixture and temp root are recorded in `work/active-fixture.json`. The verified active data is on local G, on loopback port 56134; the prior stopped C copy is retained. Use that record's `activeData` with the existing native `pg_ctl` when stopping or starting the fixture, and its `temp` for `TEMP`/`TMP`. Stop only this fixture when pausing. Owner acceptance remains in issues #5, #6, #7, #13 and #21. V1 is not complete.
