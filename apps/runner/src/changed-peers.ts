@@ -13,12 +13,28 @@ const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const source = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
 const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)/i;
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b|\b(?:token|password|passwd|secret|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]+["']|\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@)/i;
+const secretKey = /password|passwd|secret|token|authorization|(?:api|access|auth|private)[-_]?key|(?:^|[^a-z])_auth(?:$|[^a-z])/i;
 const unavailable = "Changed peer source could not be represented safely within its bounds.";
 
-function safePath(path:unknown, allowMarkdown = false): path is string {
-  return typeof path === "string" && path.length <= 4096 && (source.test(path) || allowMarkdown && /\.md$/i.test(path)) && !excluded.test(path) && !sensitive.test(path)
+function safePath(path:unknown, allowPeer = false): path is string {
+  return typeof path === "string" && path.length <= 4096 && (source.test(path) || allowPeer && (/\.md$/i.test(path) || /(?:^|\/)package\.json$/.test(path))) && !excluded.test(path) && !sensitive.test(path)
     && !/[\\\x00-\x1f\x7f\uD800-\uDFFF]/u.test(path) && !/^[a-z]:/i.test(path)
     && path.split("/").every(part => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
+}
+
+// Inspect every decoded string token, including duplicate object keys. A plain
+// object conversion would silently discard earlier occurrences of a key.
+function safeManifest(text:string): boolean {
+  try {
+    const value:unknown = JSON.parse(text);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    for (const match of text.matchAll(/"(?:\\.|[^"\\])*"/g)) {
+      const decoded:unknown = JSON.parse(match[0]);
+      if (typeof decoded !== "string" || sensitive.test(decoded)) return false;
+      if (/^\s*:/.test(text.slice(match.index! + match[0].length)) && secretKey.test(decoded)) return false;
+    }
+    return true;
+  } catch {return false;}
 }
 
 function same(binding:Binding, snapshot:Snapshot, context:ContextFile[]): boolean {
@@ -56,7 +72,7 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
     const markdown = (path:string) => /\.md$/i.test(path) && !!policy && !isPlanningPath(path, policy)
       && !isPlanningPath(path, {...policy, review:{...policy.review, planningPaths:null}});
     if (new Set(changes.map(change => change.path)).size !== changes.length || changes.some(change => !(safePath(change.path)
-      || (markdown(change.path) && safePath(change.path, true)))
+      || ((markdown(change.path) || /(?:^|\/)package\.json$/.test(change.path)) && safePath(change.path, true)))
       || !["added", "modified", "deleted"].includes(change.status) || change.previousPath !== undefined || change.copied !== undefined)) throw new Error();
     const sources = context.map(file => ({file, path:file.path, ref:file.ref, sha:file.sha, text:file.text, changed:file.changed}));
     const changed = sources.filter(file => file.changed);
@@ -86,7 +102,8 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
     }
     for (const change of changes) {
       const before = await read("merge_base", change.path), after = await read("head", change.path);
-      const validText = (blob:BlobRead) => blob.kind === "text" && Buffer.byteLength(blob.text) <= 12 * 1024 && !sensitive.test(blob.text);
+      const validText = (blob:BlobRead) => blob.kind === "text" && Buffer.byteLength(blob.text) <= 12 * 1024
+        && !sensitive.test(blob.text) && (!/(?:^|\/)package\.json$/.test(change.path) || safeManifest(blob.text));
       if (change.status === "added" ? before.kind !== "missing" || !validText(after)
         : change.status === "deleted" ? !validText(before) || after.kind !== "missing"
         : !validText(before) || !validText(after)) throw new Error();
