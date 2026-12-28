@@ -3,8 +3,11 @@ import test from "node:test";
 import type {BlobRead, Snapshot} from "../src/contracts.ts";
 import type {ContextFile} from "../src/model-review.ts";
 import {collectChangedPeers, readChangedPeers} from "../src/changed-peers.ts";
+import type {RepositoryPolicy} from "../src/repository-policy.ts";
 
 const base = "1".repeat(40), head = "2".repeat(40);
+const policy = ():RepositoryPolicy => ({version:1, review:{profile:null, planningPaths:null, maxMinutes:20},
+  sync:{reconcileIntervalSeconds:300, localCommitHints:false}, execution:{profile:null,checks:[],experiments:[],networkPolicy:"none"}});
 function fixture() {
   const changes:Snapshot["changes"] = [{path:"selected.ts", status:"modified"}, {path:"edited.ts", status:"modified"},
     {path:"added.ts", status:"added"}, {path:"deleted.ts", status:"deleted"}];
@@ -37,6 +40,56 @@ test("captures pinned modified, added and deleted peers in an opaque bound token
   assert.equal(readChangedPeers(result.proof, f.snapshot, [...f.context]), undefined);
   f.snapshot.changes[1]!.path = "different.ts";
   assert.equal(readChangedPeers(result.proof, f.snapshot, f.context), undefined);
+});
+
+test("bounded Markdown is a non-citable peer only under stable approved policy", async () => {
+  const f = fixture(), approved = policy();
+  f.snapshot.changes.push({path:"README.md", status:"modified"});
+  f.before["README.md"] = "Previous notes";
+  f.after["README.md"] = "Updated notes";
+  assert.equal((await collectChangedPeers(f.snapshot, f.context)).proof, undefined);
+  const result = await collectChangedPeers(f.snapshot, f.context, undefined, approved);
+  assert.ok(result.proof);
+  assert.deepEqual(readChangedPeers(result.proof, f.snapshot, f.context)?.[3],
+    {path:"README.md", status:"modified", before:"Previous notes", after:"Updated notes"});
+  approved.review.planningPaths = ["README.md"];
+  assert.equal(readChangedPeers(result.proof, f.snapshot, f.context), undefined);
+  assert.equal((await collectChangedPeers(f.snapshot, f.context, undefined, approved)).proof, undefined);
+});
+
+test("Markdown additions and deletions require pinned absence on the missing side", async () => {
+  for (const status of ["added", "deleted"] as const) {
+    const f=fixture(), path="README.md";
+    f.snapshot.changes.push({path,status});
+    if (status === "added") f.after[path]="Added notes";
+    else f.before[path]="Removed notes";
+    const result=await collectChangedPeers(f.snapshot,f.context,undefined,policy());
+    assert.ok(result.proof);
+    assert.deepEqual(readChangedPeers(result.proof,f.snapshot,f.context)?.[3],
+      {path,status,before:status === "deleted" ? "Removed notes" : null,after:status === "added" ? "Added notes" : null});
+    if (status === "added") f.before[path]="Unexpected original";
+    else f.after[path]="Unexpected replacement";
+    assert.equal((await collectChangedPeers(f.snapshot,f.context,undefined,policy())).proof,undefined);
+  }
+});
+
+test("planning, sensitive, oversized, unavailable and forged Markdown peers fail closed", async () => {
+  for (const variant of ["default-plan", "custom-plan", "sensitive", "oversized", "unavailable", "forged", "policy-mutation"] as const) {
+    const f=fixture(), approved=policy();
+    const path = variant === "default-plan" ? "docs/plan.md" : variant === "custom-plan" ? "notes.md" : "README.md";
+    f.snapshot.changes.push({path, status:"modified"});
+    f.before[path]="Previous notes"; f.after[path]="Updated notes";
+    if (variant === "custom-plan") approved.review.planningPaths=["notes.md"];
+    if (variant === "sensitive") f.after[path]='password="synthetic-private-value"';
+    if (variant === "oversized") f.after[path]="x".repeat(12*1024+1);
+    if (variant === "forged") f.context.push({path, ref:"head", sha:head, changed:true, text:f.after[path]!});
+    const read=f.snapshot.read;
+    if (variant === "unavailable") f.snapshot.read=async (ref, name)=>name === path ? {kind:"unavailable", reason:"private diagnostic"} : read(ref,name);
+    if (variant === "policy-mutation") f.snapshot.read=async (ref, name)=>{const blob=await read(ref,name); approved.review.planningPaths=["README.md"]; return blob;};
+    const result=await collectChangedPeers(f.snapshot,f.context,undefined,approved);
+    assert.equal(result.proof,undefined,variant);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value|private diagnostic/);
+  }
 });
 
 test("unavailable, sensitive, oversized, contradictory and unsupported peers fail with a generic limitation", async () => {

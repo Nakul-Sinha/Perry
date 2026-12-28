@@ -165,7 +165,7 @@ async function run(args: string[]) {
         policyGap ||= context.materialGap;
         const selectedPaths = new Set(context.files.filter(file => file.changed).map(file => file.path));
         const needsPeers = context.materialGap || snapshot.changes.some(change => !selectedPaths.has(change.path));
-        const peers = needsPeers ? await collectChangedPeers(snapshot, context.files, stopped.signal) : undefined;
+        const peers = needsPeers ? await collectChangedPeers(snapshot, context.files, stopped.signal, policy.policy) : undefined;
         if (peers && !peers.proof) {
           policyGap = true;
           for (const note of [...context.limitations, ...peers.limitations]) notes.add(note);

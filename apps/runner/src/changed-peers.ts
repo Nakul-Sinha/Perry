@@ -1,12 +1,13 @@
 import type {BlobRead, Revision, Snapshot} from "./contracts.ts";
 import type {ContextFile} from "./model-review.ts";
+import {isPlanningPath, type RepositoryPolicy} from "./repository-policy.ts";
 
 export type ChangedPeerProof = Readonly<object>;
 type Change = Snapshot["changes"][number];
 type Peer = Readonly<{path:string; status:"added" | "modified" | "deleted"; before:string | null; after:string | null}>;
 type Source = {file:ContextFile; path:string; ref:ContextFile["ref"]; sha:string; text:string; changed:boolean};
 type Binding = {snapshot:Snapshot; read:Snapshot["read"]; base:string; head:string; mergeBase:string;
-  changes:Change[]; context:ContextFile[]; sources:Source[]; peers:readonly Peer[]};
+  changes:Change[]; context:ContextFile[]; sources:Source[]; peers:readonly Peer[]; policy:RepositoryPolicy | undefined; planningPaths:string | undefined};
 const proofs = new WeakMap<ChangedPeerProof, Binding>();
 const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const source = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
@@ -14,8 +15,8 @@ const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b|\b(?:token|password|passwd|secret|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]+["']|\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@)/i;
 const unavailable = "Changed peer source could not be represented safely within its bounds.";
 
-function safePath(path:unknown): path is string {
-  return typeof path === "string" && path.length <= 4096 && source.test(path) && !excluded.test(path) && !sensitive.test(path)
+function safePath(path:unknown, allowMarkdown = false): path is string {
+  return typeof path === "string" && path.length <= 4096 && (source.test(path) || allowMarkdown && /\.md$/i.test(path)) && !excluded.test(path) && !sensitive.test(path)
     && !/[\\\x00-\x1f\x7f\uD800-\uDFFF]/u.test(path) && !/^[a-z]:/i.test(path)
     && path.split("/").every(part => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 }
@@ -23,6 +24,7 @@ function safePath(path:unknown): path is string {
 function same(binding:Binding, snapshot:Snapshot, context:ContextFile[]): boolean {
   return binding.snapshot === snapshot && snapshot.read === binding.read && snapshot.base === binding.base
     && snapshot.head === binding.head && snapshot.merge_base === binding.mergeBase
+    && (!binding.policy || JSON.stringify(binding.policy.review.planningPaths) === binding.planningPaths)
     && binding.context === context && context.length === binding.sources.length && binding.sources.every((source, i) => {
       const file = context[i];
       return file === source.file && file.path === source.path && file.ref === source.ref && file.sha === source.sha
@@ -42,7 +44,7 @@ export function readChangedPeers(proof:ChangedPeerProof, snapshot:Snapshot, cont
   return binding && same(binding, snapshot, context) ? binding.peers : undefined;
 }
 
-export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile[], signal?:AbortSignal): Promise<{proof?:ChangedPeerProof; limitations:string[]}> {
+export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile[], signal?:AbortSignal, policy?:RepositoryPolicy): Promise<{proof?:ChangedPeerProof; limitations:string[]}> {
   signal?.throwIfAborted();
   try {
     if (!sha.test(snapshot.base) || !sha.test(snapshot.head) || !sha.test(snapshot.merge_base)
@@ -51,7 +53,10 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
       || !Array.isArray(context) || context.length < 1 || context.length > 24) throw new Error();
     const changes = snapshot.changes.map(change => ({path:change.path, status:change.status,
       ...(change.previousPath === undefined ? {} : {previousPath:change.previousPath}), ...(change.copied === undefined ? {} : {copied:change.copied})}));
-    if (new Set(changes.map(change => change.path)).size !== changes.length || changes.some(change => !safePath(change.path)
+    const markdown = (path:string) => /\.md$/i.test(path) && !!policy && !isPlanningPath(path, policy)
+      && !isPlanningPath(path, {...policy, review:{...policy.review, planningPaths:null}});
+    if (new Set(changes.map(change => change.path)).size !== changes.length || changes.some(change => !(safePath(change.path)
+      || (markdown(change.path) && safePath(change.path, true)))
       || !["added", "modified", "deleted"].includes(change.status) || change.previousPath !== undefined || change.copied !== undefined)) throw new Error();
     const sources = context.map(file => ({file, path:file.path, ref:file.ref, sha:file.sha, text:file.text, changed:file.changed}));
     const changed = sources.filter(file => file.changed);
@@ -60,12 +65,12 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
       || typeof file.text !== "string" || sensitive.test(file.path) || sensitive.test(file.text)
       || typeof file.changed !== "boolean" || !["head", "merge_base", "base"].includes(file.ref)
       || file.sha !== (file.ref === "head" ? snapshot.head : file.ref === "merge_base" ? snapshot.merge_base : snapshot.base))
-      || changed.some(file => !changes.some(change => change.path === file.path)
+      || changed.some(file => !safePath(file.path) || !changes.some(change => change.path === file.path)
       || !["head", "merge_base"].includes(file.ref)) || sources.some(file => !file.changed && file.ref !== "base"
       && changes.some(change => change.path === file.path))
       || new Set(sources.map(file => file.ref + ":" + file.path)).size !== sources.length) throw new Error();
     const binding:Binding = {snapshot, read:snapshot.read, base:snapshot.base, head:snapshot.head, mergeBase:snapshot.merge_base,
-      changes, context, sources, peers:[]};
+      changes, context, sources, peers:[], policy, planningPaths:policy ? JSON.stringify(policy.review.planningPaths) : undefined};
     const peers:Peer[] = [];
     async function read(ref:Revision, path:string): Promise<BlobRead> {
       signal?.throwIfAborted();
