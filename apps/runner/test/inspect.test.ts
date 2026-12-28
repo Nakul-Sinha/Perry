@@ -123,6 +123,35 @@ test("new malformed syntax receives a pinned citation and a diagnostic for skipp
   }
 });
 
+test("truncated JSON cites the nearest existing nonblank line without exposing source", async () => {
+  for (const [damaged, line] of [
+    ['{\n  "private": true\n\n', 2],
+    ['\uFEFF{\r\n  "private": true\r\n\r\n', 2],
+    ['{\n  "scripts": [1,', 2],
+    ['{\n  "name": "private-value', 2],
+    ['{', 1],
+  ] as const) {
+    for (const status of ["modified", "added"] as const) {
+      const result = await inspect(snapshot(blob('{}'), blob(damaged), status));
+      assert.equal(result.findings.length, 1, JSON.stringify(damaged));
+      assert.deepEqual(result.findings[0]!.evidence, { sha: headSha, path, line });
+      assert.match(result.findings[0]!.trigger, /nearest nonblank line, not necessarily the cause/);
+      assert.equal(result.coverage[0]!.disposition, "incomplete");
+      assert.doesNotMatch(JSON.stringify(result), /private-value/);
+    }
+  }
+  for (const damaged of ["", "  \r\n\t", "\uFEFF"]) {
+    const result = await inspect(snapshot(blob("{}"), blob(damaged)));
+    assert.equal(result.findings.length, 0);
+    assert.equal(result.coverage[0]!.disposition, "incomplete");
+  }
+  const prior = await inspect(snapshot(blob('{"name":'), blob('{"name": "changed')));
+  assert.equal(prior.findings.length, 0);
+  assert.equal(prior.coverage[0]!.disposition, "incomplete");
+  const clean = await inspect(snapshot(blob('{"name":"old"}'), blob('{"name":"new"}')));
+  assert.equal(clean.findings.length, 0);
+});
+
 test("late JSON token errors without a parser offset are reported as a gap", async () => {
   const damaged = '{\n  "private": true,\n  "scripts": {},\n  "name": undefined\n}';
   const result = await inspect(snapshot(blob("{}"), blob(damaged)));
