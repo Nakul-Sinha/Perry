@@ -65,7 +65,10 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
   runtime: {env: NodeJS.ProcessEnv; execute: typeof execFile} = {env: process.env, execute: execFile}): Promise<Bodies> {
   const args = [runner, r.kind === "review" ? "review" : "ask", "--json", "--repo", repo, "--base", refs.base, "--head", refs.head];
   const connection = typeof model === "string" ? approvedModel({PERRY_ANTHROPIC_MODEL: model}) : model;
-  if (r.kind === "question") args.push("--question=" + r.text);
+  if (r.kind === "question") {
+    args.push("--question=" + r.text);
+    if (!r.isPR) args.push("--issue-context");
+  }
   const env: NodeJS.ProcessEnv = { PATH: runtime.env.PATH, SystemRoot: runtime.env.SystemRoot };
   const selected = r.kind === "review" && refs.sameRepository === true ? check : undefined;
   if (selected) {

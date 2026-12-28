@@ -80,6 +80,8 @@ The [V1 execution plan](docs/v1-execution-plan.md) tracks remaining work and the
 
 The single-repository control pilot accepts direct `@Perry review` comments in an open PR and direct questions in a PR or issue. It verifies signed deliveries and requester access, keeps work in PostgreSQL, fetches pinned source into an owned cache, and publishes two review comments or a separate answer. Without a model, questions return matching committed source excerpts.
 
+Explicit questions such as "Which files changed in this PR?" use the pinned Git change inventory without a model call. Counts describe changed path entries, so a rename has source and destination entries. Sensitive names and oversized lists may be withheld. Issue comments do not have a PR inventory. Paired runners configured for native Claude still check the CLI login at startup.
+
 Configure the pilot as described in [GitHub control](docs/github-control.md), then start it from this checkout:
 
 ```sh

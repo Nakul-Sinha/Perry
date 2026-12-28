@@ -71,11 +71,12 @@ async function run(args: string[]) {
         test: { type: "string" }, module: {type: "string"}, source: {type: "string", multiple: true}, "anthropic-model": { type: "string" },
         "openai-model": {type: "string"}, "opencode-chat-model": {type: "string"},
         "claude-cli-model": {type: "string"},
-        json: { type: "boolean" }, question: { type: "string" },
+        json: { type: "boolean" }, question: { type: "string" }, "issue-context": {type:"boolean"},
       },
     }).values;
     if (!options.repo || !options.base || !options.head) throw new Error();
     if (args[0] === "ask" && !options.question) throw new Error();
+    if (args[0] !== "ask" && options["issue-context"]) throw new Error();
     if ((options.module && !options.test) || (args[0] === "ask" && options.test)) throw new Error();
     if (options.source && (!options.test || options.module || !validateSourceSet({testPath: options.test,
       files: [options.test, ...options.source].map(path => ({path, source: ""}))}).ok)) throw new Error();
@@ -104,10 +105,11 @@ async function run(args: string[]) {
     let policyGap = policyStatus.materialGap;
     clearDeadline = startPolicyDeadline(policy, stopped, startedAt);
     stopped.signal.throwIfAborted();
-    if (policy.state !== "invalid") await selection?.preflight?.();
+    if (args[0] !== "ask" && policy.state !== "invalid") await selection?.preflight?.();
     stopped.signal.throwIfAborted();
     if (args[0] === "ask") {
-      let answer = policy.policy ? await answerQuestion(snapshot, options.question!, selection?.model, selection?.connect, policy.policy, stopped.signal)
+      let answer = policy.policy ? await answerQuestion(snapshot, options.question!, selection?.model, selection?.connect, policy.policy, stopped.signal,
+        options["issue-context"] === true ? "issue" : "comparison")
         : "## Perry answer\n\nThe approved repository policy is unavailable. No source or model answer was attempted.";
       if (policyStatus.notes.length) answer += "\n\n" + policyStatus.notes.join("\n\n");
       stopped.signal.throwIfAborted();
