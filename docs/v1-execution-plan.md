@@ -194,6 +194,8 @@ Model coverage validation merged in [#59](https://github.com/Nakul-Sinha/Perry/p
 
 Bounded multi-batch review merged in [#60](https://github.com/Nakul-Sinha/Perry/pull/60) at `3aba037` after independent audit and current-head CI. It investigates at most two groups of changed paths and supplies separately verified changed-peer counterevidence. Unrepresentable peers block the model pass, and split coverage stays incomplete. This does not prove that a model used counterevidence correctly.
 
-The active checkout is `~/.codex/worktrees/perry-js-summary/Perry`, branch `codex/summarize-js-functions`. It adds bounded syntactic declaration summaries for eligible `.js` files, without asserting runtime module mode. Independent audit and 31 focused tests passed; current-head CI remains required before merge.
+JavaScript declaration summaries merged in [#61](https://github.com/Nakul-Sinha/Perry/pull/61) at `3a6c958` after independent audit and current-head CI. They describe eligible `.js` syntax without asserting runtime module mode.
+
+The active checkout is `~/.codex/worktrees/perry-ts-syntax/Perry`, branch `codex/check-typescript-syntax`. It adds a bounded TypeScript 6.0.3 syntax observation for eligible pinned `.ts` and `.tsx` changes. Observations remain incomplete and do not establish project compiler compatibility or a confirmed build failure. Independent audit and current-head CI remain required before merge.
 
 The active disposable PostgreSQL fixture and temp root are recorded in `work/active-fixture.json`. The verified active data is on local G, on loopback port 56134; the prior stopped C copy is retained. Use that record's `activeData` with the existing native `pg_ctl` when stopping or starting the fixture, and its `temp` for `TEMP`/`TMP`. Stop only this fixture when pausing. Owner acceptance remains in issues #5, #6, #7, #13 and #21. V1 is not complete.
