@@ -4,7 +4,7 @@ import { verifyAddedSources, verifyRenamedSources, type ContextFile } from "./mo
 import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { indexTypeScript, typescriptIndexLimits, type TypeScriptIndexInput } from "./typescript-index.ts";
 import { projectRootAliases } from "./typescript-config.ts";
-import { collectHistory } from "./history-context.ts";
+import { collectHistory, historySensitive } from "./history-context.ts";
 import {schemaMigrationPath, schemaMigrationText} from "./sql-context.ts";
 
 const code = /\.(?:[cm]?[jt]sx?|py|go|rs|sql)$/i;
@@ -223,6 +223,11 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     }
     const text = await read(ref, path);
     if (text === null) return;
+    if (/\.cjs$/i.test(path) && historySensitive(text)) {
+      sourceGap = true;
+      limitations.add("Some CommonJS source was withheld by the sensitive-content filter.");
+      return;
+    }
     const size = Buffer.byteLength(text);
     if (size > remaining) {
       sourceGap = true;

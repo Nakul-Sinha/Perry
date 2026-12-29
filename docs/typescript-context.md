@@ -17,6 +17,7 @@ Inherited configuration and project references need a separate resolver, so Perr
 - Source context retains its own smaller file, byte and relationship-hop limits. Indexed files are not necessarily included in the final model context.
 - Standard type libraries, external package declarations, package export rules, dynamic imports, dynamic dispatch and broader configuration discovery remain outside this profile. Unsupported syntax and unresolved evidence stay visible.
 - Plain scripts and ambient global declarations receive an explicit gap because this profile binds source as independent modules. Static literal property references are supported; unsupported computed or shorthand reference forms remain partial.
+- In syntactically valid `.cjs` files, direct literal relative `require` calls ending in `.cjs` can suggest pinned source relationships. These are retrieval hints only: shadowed loaders, execution order and runtime reachability are not established, and the dynamic-import gap remains material.
 - Index completion describes the bounded relationship request. It never promotes a review to complete repository coverage or claims that type checking or project tests passed.
 
 Unavailable or partial compiler results retain the bounded heuristic fallback with explicit limitations. The analysis profile is pinned to `typescript-6.0.3-context-v1`; TypeScript 7.0.2 remains the build compiler. Runner build scripts select the workspace compiler explicitly so the runtime analysis dependency cannot shadow it.

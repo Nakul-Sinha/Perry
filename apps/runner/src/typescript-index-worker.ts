@@ -128,6 +128,7 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
     if (kind === "import" && targetPath !== undefined) result.imports.push({path, start, end, targetPath});
     else if (kind !== "import" && queryId !== undefined) result.relations.push({queryId, kind, path, start, end});
   };
+  let syntaxValid = false;
   const visit = (node: ts.Node) => {
     if (stopped) return;
     if (++visited > typescriptIndexLimits.nodes) { gaps.add("node_budget"); stopped = true; return; }
@@ -142,7 +143,21 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)
       && node.moduleReference.expression && ts.isStringLiteralLike(node.moduleReference.expression)) specifier = node.moduleReference.expression;
     else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-      || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) gaps.add("dynamic_import");
+      || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
+      gaps.add("dynamic_import");
+      // This edge is only a retrieval hint. The loader may be shadowed or the
+      // call unreachable; retain the dynamic-import material gap regardless.
+      const file = node.getSourceFile();
+      const arg = node.arguments[0];
+      if (syntaxValid && /\.cjs$/.test(file.fileName) && ts.isIdentifier(node.expression) && node.expression.text === "require"
+        && node.arguments.length === 1 && arg && ts.isStringLiteral(arg)) {
+        const raw = arg.getText(file);
+        if (/^(["'])\.\.?\/(?:[a-z0-9_$.-]+\/)*[a-z0-9_$.-]+\.cjs\1$/i.test(raw)) {
+          const path = relative(normalize(posix.join(posix.dirname(file.fileName), raw.slice(1, -1))));
+          if (path !== undefined) add("import", arg, undefined, path);
+        }
+      }
+    }
     if (specifier) {
       const target = resolutions.get(node.getSourceFile().fileName + "\0" + specifier.text);
       const path = target && relative(target);
@@ -155,7 +170,8 @@ export function analyzeTypeScript(input: TypeScriptIndexInput): TypeScriptIndexR
     const path = relative(source.fileName);
     if (path === undefined) continue;
     result.indexedPaths.push(path);
-    if (program.getSyntacticDiagnostics(source).length) gaps.add("unsupported_syntax");
+    syntaxValid = program.getSyntacticDiagnostics(source).length === 0;
+    if (!syntaxValid) gaps.add("unsupported_syntax");
     visit(source);
   }
   const queries = new Map<ts.Symbol, string[]>();
