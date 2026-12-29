@@ -5,6 +5,7 @@ import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { anthropicBackend } from "./model-review.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { collectHistory, historicalQuestion, historyPath, payloadWithHistory, type HistoryExcerpt } from "./history-context.ts";
+import {answerDependency, dependencyQuestion} from "./dependency-answer.ts";
 
 const stop = new Set("what where when why how who does do did is are was were has have it its in to at as of be by for on the a an and or with that this which file code about from tell me show would could can please function repo repository".split(" "));
 type Excerpt = { path: string; ref: Revision; sha: string; line: number; endLine: number; text: string; score: number };
@@ -180,6 +181,9 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   const heading = "## Perry answer\n\nReviewed commit " + literal(snapshot.head) + ".";
   const unable = heading + "\n\nThe available source did not establish an answer. Try a symbol, filename or more specific question.";
   if (!question.trim() || question.length > 1600 || sensitive(question)) return unable;
+  const dependency = dependencyQuestion(question);
+  if (dependency === "unsupported") return "## Perry answer\n\nAsk for one dependency's declared version in one named package.json. Installed, resolved, transitive, historical and multipart requests are unavailable here.";
+  if (dependency) return answerDependency(snapshot, dependency, signal);
   const inventory = inventoryQuestion(question);
   if (inventory) {
     if (scope === "issue") return "## Perry answer\n\nA pull request change inventory is unavailable for an issue. Ask this question on a pull request.";
