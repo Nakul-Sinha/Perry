@@ -27,7 +27,7 @@ function fixture(options: {denied?:boolean; pass?:boolean; wrongRepo?:boolean} =
     if (route === "GET /repos/Example/Tool") return Response.json({id:17,full_name:"Example/Tool"});
     if (route === "GET /repos/Example/Tool/rules/branches/main") return Response.json([]);
     if (route === "GET /repos/Example/Tool/branches/main/protection/required_status_checks") {
-      return options.denied ? Response.json({message:"synthetic denial"},{status:403}) : Response.json({checks:[{context:"build",app_id:17}]});
+      return options.denied ? Response.json({message:"synthetic denial"},{status:403}) : Response.json({strict:true,checks:[{context:"build",app_id:17}]});
     }
     if (route === "POST /graphql") {
       const {query,variables} = await req.json();
