@@ -48,6 +48,31 @@ test("requires a direct address outside quotations and code", () => {
   }
 });
 
+test("recognizes only complete natural review requests", () => {
+  for (const text of ["review this PR", "Review the PR.", "please review this pull request!", "review the pull request?"]) {
+    assert.deepEqual(parseMention("@Perry " + text, true), {kind:"review", text});
+    assert.deepEqual(parseMention("@Peryy " + text, false), {kind:"clarification", text});
+  }
+  for (const text of ["review this PR and explain the tests", "review this PR? What changed?",
+    "can you review this PR", "what did you review in this PR?", "review this PR\nExplain the changes", "review this PR???"]) {
+    assert.deepEqual(parseMention("@Perry " + text, true), {kind:"question", text});
+  }
+  for (const body of ["> @Perry review this PR", "```\n@Perry review this PR\n```", "    @Perry review this PR"]) {
+    assert.equal(parseMention(body,true),null);
+  }
+});
+
+test("signed natural mentions preserve PR and issue routing", async t => {
+  const jobs:MentionRequest[] = [];
+  const send=await setup(t,async (_id, job)=>{jobs.push(job);});
+  const pr=payload("@Perry please review this PR!");
+  assert.equal(await send(JSON.stringify(pr)),202);
+  const issue={...pr,issue:{number:3},comment:{...pr.comment,body:"@Perry review the pull request"}};
+  assert.equal(await send(JSON.stringify(issue)),202);
+  assert.equal(await send(JSON.stringify({...pr,comment:{...pr.comment,body:"@Perry review this PR and explain it"}})),202);
+  assert.deepEqual(jobs.map(job=>[job.kind,job.isPR]),[["review",true],["clarification",false],["question",true]]);
+});
+
 test("accepts only signed, valid app authorization revocations and waits for storage", async t => {
   const calls: string[][] = [];
   let fail = false;

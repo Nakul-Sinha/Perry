@@ -38,7 +38,9 @@ export function parseMention(body: string, isPR: boolean): Pick<MentionRequest, 
   const text = content.slice(address[0].length).trim();
   if (!text || text.length > 16_384) return null;
   let kind: MentionRequest["kind"] = "question";
-  if (text.toLowerCase() === "review") kind = isPR ? "review" : "clarification";
+  if (text.toLowerCase() === "review" || /^(?:please[ \t]+)?review[ \t]+(?:this|the)[ \t]+(?:pr|pull[ \t]+request)[.!?]?$/i.test(text)) {
+    kind = isPR ? "review" : "clarification";
+  }
   return {kind, text};
 }
 
