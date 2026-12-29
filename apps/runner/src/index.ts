@@ -7,6 +7,7 @@ import { inspectImports } from "./module-imports.ts";
 import { inspectCommonjsDeletions } from "./commonjs-deletion.ts";
 import { summarizeSourceChanges } from "./source-summary.ts";
 import { inspectTypeScriptSyntax } from "./typescript-syntax-inspect.ts";
+
 import { createAssessment } from "./assessment.ts";
 import { openSnapshot } from "./snapshot.ts";
 import { collectTestEvidence } from "./test-evidence.ts";
@@ -22,6 +23,29 @@ import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { policyNotices, readRepositoryPolicy, startPolicyDeadline } from "./repository-policy.ts";
 import { ProviderUsage } from "./provider-usage.ts";
 import { privateReviewPath } from "./summary-privacy.ts";
+
+// Keep all original facts while giving a bounded number of verified details
+// room in the six visible summary bullets.
+function orderChanges(manifest:string[], modules:string[], technical:string[], packageDetail?:string):string[] {
+  const remaining=[...manifest,...modules,...technical], selected:string[]=[];
+  for (const fact of technical.slice(0,2)) {
+    const index=remaining.indexOf(fact);
+    if (index >= 0) selected.push(...remaining.splice(index,1));
+  }
+  if (packageDetail) {
+    const index=remaining.indexOf(packageDetail);
+    if (index >= 0) selected.push(...remaining.splice(index,1));
+    else selected.push(packageDetail+" This package is included in the additional file count.");
+  }
+  if (selected.length) {
+    const count=manifest.find(fact=>/^Changed [1-9]\d* additional files\.$/.test(fact));
+    if (count) {
+      const index=remaining.indexOf(count);
+      if (index >= 0) selected.push(...remaining.splice(index,1));
+    }
+  }
+  return [...selected,...remaining];
+}
 
 const usage = [
   "Usage: pnpm review:local --repo <checkout-root> --base <full-commit-id> --head <full-commit-id>",
@@ -223,7 +247,7 @@ async function run(args: string[]) {
     input = {
       snapshot, readiness: {...localReadiness, unresolvedMaterialRisk: policyGap || (!!runtime && !checks.length)},
       assessment: policyGap && assessment === "completed" ? "partial" : assessment,
-      inspection: { coverage, findings, changes: [...manifest.changes, ...modules.changes, ...technical.changes], limitations },
+      inspection: { coverage, findings, changes: orderChanges(manifest.changes, modules.changes, technical.changes, manifest.packageDetail), limitations },
     };
     if (checksRun) input.checksRun = checksRun;
   } catch (error) {
