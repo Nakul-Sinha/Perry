@@ -6,6 +6,7 @@ import { anthropicBackend } from "./model-review.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { collectHistory, historicalQuestion, historyPath, payloadWithHistory, type HistoryExcerpt } from "./history-context.ts";
 import {answerDependency, dependencyQuestion} from "./dependency-answer.ts";
+import {summarizeSourceChanges} from "./source-summary.ts";
 
 const stop = new Set("what where when why how who does do did is are was were has have it its in to at as of be by for on the a an and or with that this which file code about from tell me show would could can please function repo repository".split(" "));
 type Excerpt = { path: string; ref: Revision; sha: string; line: number; endLine: number; text: string; score: number };
@@ -49,8 +50,9 @@ function inventoryPath(path: string): boolean {
   return path.split("/").every(part => !part.startsWith(".") && !excluded.test(part) && !privateName.test(part));
 }
 
+const invalidInventory = "## Perry answer\n\nThe pinned changed-path inventory could not be verified.";
 function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
-  const unavailable = "## Perry answer\n\nThe pinned changed-path inventory could not be verified.";
+  const unavailable = invalidInventory;
   const id = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   if (!id.test(snapshot.merge_base) || !id.test(snapshot.head) || snapshot.merge_base.length !== snapshot.head.length
     || !Array.isArray(snapshot.changes) || snapshot.changes.length > 256
@@ -82,6 +84,36 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
   }
   const omitted = withheld || truncated ? "\n\n" + withheld + " path entries withheld by the privacy filter; " + truncated + " omitted by display limits." : "";
   return heading + (lines.length ? "\n\n" + lines.join("\n") : "") + omitted;
+}
+
+async function summarizePr(snapshot:Snapshot, policy:RepositoryPolicy | undefined, signal?:AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const inventory = inventoryAnswer(snapshot,"list");
+  if (inventory === invalidInventory) return inventory;
+  const identity = {base:snapshot.base, mergeBase:snapshot.merge_base, head:snapshot.head, read:snapshot.read};
+  const changes = snapshot.changes.map(change => ({...change}));
+  const same = () => snapshot.base === identity.base && snapshot.merge_base === identity.mergeBase && snapshot.head === identity.head
+    && snapshot.read === identity.read && snapshot.changes.length === changes.length && snapshot.changes.every((item,index) => {
+      const prior=changes[index]!;
+      return item.path === prior.path && item.status === prior.status && item.previousPath === prior.previousPath && item.copied === prior.copied;
+    });
+  const eligible = changes.filter(change => inventoryPath(change.path) && (!change.previousPath || inventoryPath(change.previousPath))
+    && !(policy && isPlanningPath(change.path,policy)));
+  const facts = await summarizeSourceChanges({...snapshot,changes:eligible},signal);
+  signal?.throwIfAborted();
+  if (!same()) return invalidInventory;
+  let bytes = Buffer.byteLength(inventory), omitted = 0, withheld = 0;
+  const lines:string[] = [];
+  for (const fact of facts.changes) {
+    if (/password|passwd|secret|token|credential|private[-_]?key|authorization/i.test(fact)) {withheld++; continue;}
+    const line = "- " + literal(fact);
+    if (bytes + Buffer.byteLength(line) > 8500) {omitted++; continue;}
+    lines.push(line); bytes += Buffer.byteLength(line);
+  }
+  return inventory + "\n\nPartial technical summary of supported declaration changes:" + (lines.length ? "\n\n" + lines.join("\n")
+    : " No eligible declaration facts were established.") + (omitted ? "\n\nSome technical facts exceeded the display limit." : "")
+    + (withheld ? "\n\nSome technical facts were withheld by the privacy filter." : "")
+    + "\n\nThis is a partial summary. Unsupported files, function bodies, behavior and other changes may be omitted.";
 }
 
 // Only explicit pull-request comparisons use this route. Earlier history is a
@@ -181,6 +213,10 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   const heading = "## Perry answer\n\nReviewed commit " + literal(snapshot.head) + ".";
   const unable = heading + "\n\nThe available source did not establish an answer. Try a symbol, filename or more specific question.";
   if (!question.trim() || question.length > 1600 || sensitive(question)) return unable;
+  if (/^\s*(?:what changed in (?:this|the) (?:pr|pull request)|(?:please )?summarize (?:this|the) (?:pr|pull request))\s*[?!.]?\s*$/i.test(question)) {
+    if (scope === "issue") return "## Perry answer\n\nA pull request change summary is unavailable for an issue. Ask this question on a pull request.";
+    return summarizePr(snapshot,policy,signal);
+  }
   const dependency = dependencyQuestion(question);
   if (dependency === "unsupported") return "## Perry answer\n\nAsk for one dependency's declared version in one named package.json. Installed, resolved, transitive, historical and multipart requests are unavailable here.";
   if (dependency) return answerDependency(snapshot, dependency, signal);

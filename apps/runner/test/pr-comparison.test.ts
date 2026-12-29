@@ -109,7 +109,7 @@ test("common PR-scope file comparisons use both revisions and intent questions a
 });
 
 test("unsupported, ambiguous and private comparisons never call a model", async () => {
-  for (const variant of ["added","deleted","rename","copied","duplicate","issue","multi","multipart","mixed-history","broad","secret","oversized","badref","newlines","extra-lines"] as const) {
+  for (const variant of ["added","deleted","rename","copied","duplicate","issue","multi","multipart","mixed-history","secret","oversized","badref","newlines","extra-lines"] as const) {
     const f=fixture(variant === "secret" ? 'password="private-value"\n' : "const tax = 0.05;\n",
       variant === "oversized" ? "x".repeat(9000) : variant === "newlines" ? "const tax = 0.05;" : variant === "extra-lines" ? "const tax = 0.05;\nconst fee = 2;\n" : "const tax = 0.5;\n");
     if (variant === "added") f.snapshot.changes[0]!.status="added";
@@ -119,7 +119,7 @@ test("unsupported, ambiguous and private comparisons never call a model", async 
     if (variant === "duplicate") f.snapshot.changes.push({path:"other/tax.py",status:"modified"});
     if (variant === "badref") f.snapshot.head="short";
     const ask=variant === "duplicate" ? "What changed in this PR in tax.py?" : variant === "multi" ? question+" And src/other.py?"
-      : variant === "multipart" ? question+" Also is this safe?" : variant === "mixed-history" ? "What changed in this PR in src/tax.py, and what was it before this PR?" : variant === "broad" ? "What changed in this PR?" : question;
+      : variant === "multipart" ? question+" Also is this safe?" : variant === "mixed-history" ? "What changed in this PR in src/tax.py, and what was it before this PR?" : question;
     let called=false;
     const answer=await answerQuestion(f.snapshot,ask,"fixture",()=>{called=true; throw new Error("unexpected provider");},undefined,undefined,variant === "issue" ? "issue" : "comparison");
     assert.equal(called,false,variant);

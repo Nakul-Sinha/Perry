@@ -82,6 +82,8 @@ The single-repository control pilot accepts direct `@Perry review` comments in a
 
 Explicit questions such as "Which files changed in this PR?" use the pinned Git change inventory without a model call. Counts describe changed path entries, so a rename has source and destination entries. Sensitive names and oversized lists may be withheld. Issue comments do not have a PR inventory. Paired runners check native Claude login when a job needs the model.
 
+An exact request such as "What changed in this PR?" returns the pinned changed-path inventory and supported declaration facts without a model call. It is a partial summary: unsupported files, function bodies, behavior and other changes may be omitted. This request is unavailable in issues.
+
 An explicit question such as "What version of react is declared in package.json?" reads that exact manifest at the pinned head without a model call. Supported numeric specifications are reported by dependency group. They are declarations, not installed or resolved versions; unsupported specifications and ambiguous or invalid manifests are withheld. Installed, resolved, transitive, historical and multipart manifest-version questions return an unavailable answer.
 
 Semantic PR comparisons currently support one named, modified source file with one contiguous block of up to eight changed nonblank lines and equal line counts. Broader, multipart, added, deleted, or renamed-file comparisons return an unavailable answer. The pinned merge-base and head excerpts do not establish the behavior of the whole PR.
