@@ -19,7 +19,7 @@ const run = {
   checkSuite: {app: {databaseId: 17}},
 };
 const legacy = {id: "status", __typename: "StatusContext", isRequired: true, context: "build", state: "ERROR"};
-const rule = {type: "required_status_checks", parameters: {required_status_checks: [{context: "build", integration_id: 17}]}};
+const rule = {type: "required_status_checks", parameters: {strict_required_status_checks_policy:true, required_status_checks: [{context: "build", integration_id: 17}]}};
 function rollup(nodes: object[], totalCount = nodes.length, next: string | null = null) {
   return {contexts: {totalCount, nodes, pageInfo: {hasNextPage: next !== null, endCursor: next}}};
 }
@@ -62,6 +62,7 @@ async function observe(fixture: Fixture = {}) {
           assert.equal(url.searchParams.get("per_page"), "100");
           return fixture.rules?.(Number(url.searchParams.get("page"))) ?? Response.json([rule]);
         }
+        if (url.pathname.endsWith("/protection/required_status_checks")) return Response.json({strict:true,checks:[]});
         assert.ok(shaReads.includes(url.pathname.split("/")[5]!));
         if (url.pathname.endsWith("/check-runs")) return Response.json({total_count: fixture.restCount ?? 0, check_runs: []});
         if (url.pathname.endsWith("/statuses")) return Response.json([]);
@@ -72,15 +73,16 @@ async function observe(fixture: Fixture = {}) {
       }
     },
   }});
-  const result = await collectReadiness(api, request, {base, head}, new AbortController().signal);
+  const result = await collectReadiness(api, request, {base, head}, new AbortController().signal, api);
   assert.deepEqual(errors, []);
   return {result, shaReads};
 }
 
-test("test merge takes precedence and same-name required check and status must both pass", async () => {
+test("test merge takes precedence and an app-specific legacy status remains unverified", async () => {
   const {result, shaReads} = await observe({checks: () => rollup([run, legacy])});
   assert.deepEqual(shaReads, [merge]);
-  assert.equal(result.checks, "failed");
+  assert.equal(result.checks, "unknown");
+  assert.match(result.limitations.join(" "), /lacked compatible explicit policy/);
   assert.equal(result.checkSha, merge);
   assert.equal(result.freshness, "current");
   assert.equal(result.mergeability, "clean");
@@ -118,7 +120,7 @@ test("head is used only after verifying the test merge has no results, including
   const empty = {checks: (oid: string) => oid === merge ? null : rollup([legacy])};
   const {result, shaReads} = await observe(empty);
   assert.equal(result.checkSha, head);
-  assert.equal(result.checks, "failed");
+  assert.equal(result.checks, "unknown");
   assert.deepEqual(shaReads, [merge, head, merge]);
   for (const fixture of [
     {...empty, restCount: 1},
@@ -177,9 +179,10 @@ test("required checks and active rules are paginated with explicit gaps on incom
     pages.push(page);
     return page === 1 ? Response.json([], {headers: {link: '<https://api.github.com/next>; rel="next"'}}) : Response.json([rule]);
   };
-  const paged = await observe({rules, checks: (_oid, after) => after ? rollup([legacy], 2) : rollup([run], 2, "cursor")});
+  const paged = await observe({rules, checks: (_oid, after) => after ? rollup([{...run, conclusion:"FAILURE"}], 2)
+    : rollup([{...run, id:"other", name:"other", isRequired:false}], 2, "cursor")});
   assert.equal(paged.result.checks, "failed");
-  assert.deepEqual(pages, [1, 2]);
+  assert.deepEqual(pages, [1, 2, 1, 2]);
   const capped = await observe({
     rules: () => Response.json([], {headers: {link: '<https://api.github.com/next>; rel="next"'}}),
     checks: (_oid, after) => after ? rollup([run], 2) : rollup([run], 2, "cursor"),

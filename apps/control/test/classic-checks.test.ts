@@ -20,7 +20,7 @@ async function observe(input: {classic?: unknown; error?: boolean; nodes?: objec
       calls.push(route); assert.equal(args.branch,"main"); assert.ok(args.request.signal instanceof AbortSignal);
       if (route.includes("/rules/branches/")) return {data:[],headers:{}};
       if (input.error) throw new Error("synthetic private diagnostic");
-      return {data:input.classic ?? {checks:[{context:"build",app_id:17}]},headers:{}};
+      return {data:{strict:true,...(input.classic ?? {checks:[{context:"build",app_id:17}]}) as object},headers:{}};
     },
     async graphql(query: string, vars: {sha:string}) {
       if (query.includes("PerryPull")) return {repository:{databaseId:17,pullRequest:input.moved && ++reads===2 ? {...pull,headRefOid:merge} : pull}};
@@ -63,7 +63,7 @@ test("documented contexts-only response does not assume a required App", async (
   assert.match(ambiguous.limitations.join(" "),/source of classic required checks could not be verified/);
   const missing = await observe({classic,nodes:[{...node,name:"other",isRequired:false}]});
   assert.equal(missing.checks,"pending");
-  assert.equal((await observe({classic,nodes:[{...node,isRequired:true}]})).checks,"failed");
+  assert.equal((await observe({classic,nodes:[{...node,isRequired:true}]})).checks,"unknown");
   assert.equal((await observe({classic,nodes:[{...node,isRequired:false,conclusion:"SUCCESS"}]})).checks,"unknown");
 });
 
@@ -87,7 +87,9 @@ test("any-App requirements with multiple sources do not make an old failure deci
     assert.match(result.limitations.join(" "),/ambiguous/);
   }
   const otherFailure = {...node,id:"separate",name:"test",isRequired:true};
-  assert.equal((await observe({classic,nodes:[failure,success,otherFailure]})).checks,"failed");
+  assert.equal((await observe({classic,nodes:[failure,success,otherFailure]})).checks,"unknown");
+  const withTest = {checks:[{context:"build",app_id:-1},{context:"test",app_id:17}]};
+  assert.equal((await observe({classic:withTest,nodes:[failure,success,otherFailure]})).checks,"failed");
   const specific = {checks:[{context:"build",app_id:17}]};
   assert.equal((await observe({classic:specific,nodes:[failure,success]})).checks,"failed");
 });
