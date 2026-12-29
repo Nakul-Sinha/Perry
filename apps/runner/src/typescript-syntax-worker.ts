@@ -75,6 +75,59 @@ export function analyzeSyntax(input:Input): Output {
   return {schema:1, profile:"typescript-6.0.3-syntax-v1", files};
 }
 
+function analyzeDeclarations(input:Input) {
+  const syntax=analyzeSyntax(input);
+  const files=input.files.map((file,index)=>{
+    const identity={path:file.path,ref:file.ref,sha:file.sha};
+    if (syntax.files[index]!.status !== "valid") return {...identity,status:"invalid" as const};
+    const source=ts.createSourceFile(root+file.ref+"/"+file.path,file.text,ts.ScriptTarget.Latest,true,
+      file.path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    type Decl={name:string; async:boolean; parameters:number};
+    const names=new Map<string,Decl | null>();
+    const defaults=new Set<string>();
+    let partial=false, ambiguous=false;
+    const identifier=(node:ts.Node):string | undefined => ts.isIdentifier(node)
+      && /^[A-Za-z_$][A-Za-z0-9_$]{0,95}$/.test(node.text) && node.getText(source) === node.text ? node.text : undefined;
+    const add=(name:string, item:Decl | null)=>{if (names.has(name)) {names.set(name,null); partial=true;} else names.set(name,item);};
+    const other=(node:ts.Node | undefined)=>{
+      if (!node) return;
+      const name=identifier(node);
+      if (name) add(name,null); else {partial=true; ambiguous=true;}
+    };
+    for (const node of source.statements) {
+      if (ts.isFunctionDeclaration(node)) {
+        if (!node.name) {partial=true; continue;}
+        const name=identifier(node.name);
+        if (!name) {partial=true; ambiguous=true; continue;}
+        const flags=ts.getCombinedModifierFlags(node);
+        const simple=!!node.body && !node.asteriskToken && !(flags & (ts.ModifierFlags.Default | ts.ModifierFlags.Ambient))
+          && node.parameters.length <= 128 && node.parameters.every(param=>!!identifier(param.name) && !param.dotDotDotToken
+            && !param.questionToken && !param.initializer && !param.modifiers?.length);
+        if (!simple) partial=true;
+        add(name,simple ? {name,async:!!(flags & ts.ModifierFlags.Async),parameters:node.parameters.length} : null);
+      } else if (ts.isVariableStatement(node)) {
+        for (const declaration of node.declarationList.declarations) other(declaration.name);
+      } else if (ts.isImportDeclaration(node) && node.importClause) {
+        other(node.importClause.name);
+        const bindings=node.importClause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) other(bindings.name);
+        else if (bindings) for (const element of bindings.elements) other(element.name);
+      } else if (ts.isImportEqualsDeclaration(node)) other(node.name);
+      else if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)
+        || ts.isEnumDeclaration(node) || ts.isModuleDeclaration(node)) other(node.name);
+      else if (ts.isExportAssignment(node) && ts.isIdentifier(node.expression)) defaults.add(node.expression.text);
+      else if (ts.isExportDeclaration(node) && !node.moduleSpecifier && node.exportClause && ts.isNamedExports(node.exportClause)) {
+        for (const element of node.exportClause.elements) if (element.name.text === "default") defaults.add((element.propertyName ?? element.name).text);
+      }
+    }
+    for (const name of defaults) {names.set(name,null); partial=true;}
+    const declarations=ambiguous ? [] : [...names.values()].filter((value):value is Decl=>value !== null);
+    if (declarations.length > 128) return {...identity,status:"valid" as const,partial:true,declarations:[]};
+    return {...identity,status:"valid" as const,partial,declarations};
+  });
+  return {schema:1 as const,profile:"typescript-6.0.3-declarations-v1" as const,files};
+}
+
 async function main() {
   const chunks:Buffer[] = [];
   let bytes = 0;
@@ -86,10 +139,10 @@ async function main() {
   try {
     const input:unknown = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(Buffer.concat(chunks)));
     if (!validateSyntaxInput(input)) throw new Error();
-    const output = JSON.stringify(analyzeSyntax(input));
+    const output = JSON.stringify(process.argv[2] === "--perry-typescript-declarations" ? analyzeDeclarations(input) : analyzeSyntax(input));
     if (Buffer.byteLength(output) > replyLimit) throw new Error();
     process.stdout.write(output);
   } catch {process.exitCode = 1;}
 }
 
-if (process.argv[2] === "--perry-typescript-syntax") await main();
+if (process.argv[2] === "--perry-typescript-syntax" || process.argv[2] === "--perry-typescript-declarations") await main();

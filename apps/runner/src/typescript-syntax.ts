@@ -16,6 +16,10 @@ export type SyntaxFileResult = {path:string; ref:SyntaxFile["ref"]; sha:string; 
 export type SyntaxUnavailableReason = "invalid_input" | "source_budget" | "cancelled" | "timeout" | "worker_failure" | "invalid_worker_reply";
 export type SyntaxResult = {status:"complete"; schema:1; profile:typeof typescriptSyntaxProfile; files:SyntaxFileResult[]}
   | {status:"unavailable"; reason:SyntaxUnavailableReason};
+export type DeclarationFile = {path:string; ref:SyntaxFile["ref"]; sha:string; status:"invalid"}
+  | {path:string; ref:SyntaxFile["ref"]; sha:string; status:"valid"; partial:boolean; declarations:{name:string; async:boolean; parameters:number}[]};
+export type DeclarationResult = {status:"complete"; schema:1; profile:"typescript-6.0.3-declarations-v1"; files:DeclarationFile[]}
+  | {status:"unavailable"; reason:SyntaxUnavailableReason};
 
 const record = (value:unknown): value is Record<string,unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const keys = (value:Record<string,unknown>, names:readonly string[]) => Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
@@ -64,9 +68,27 @@ export function validateSyntaxReply(value:unknown, input:SyntaxInput): value is 
   });
 }
 
-/** Parses supplied pinned text only. A successful parse is not a project typecheck. */
-export async function checkTypeScriptSyntax(input:SyntaxInput, options:{signal?:AbortSignal} = {}): Promise<SyntaxResult> {
-  const unavailable = (reason:SyntaxUnavailableReason):SyntaxResult => ({status:"unavailable", reason});
+function validateDeclarations(value:unknown, input:SyntaxInput): value is {schema:1; profile:"typescript-6.0.3-declarations-v1"; files:DeclarationFile[]} {
+  if (!record(value) || !keys(value,["schema","profile","files"]) || value.schema !== 1 || value.profile !== "typescript-6.0.3-declarations-v1"
+    || !Array.isArray(value.files) || value.files.length !== input.files.length) return false;
+  return value.files.every((file:unknown,index:number)=>{
+    const expected=input.files[index]!;
+    if (!record(file) || file.path !== expected.path || file.ref !== expected.ref || file.sha !== expected.sha) return false;
+    if (file.status === "invalid") return keys(file,["path","ref","sha","status"]);
+    if (file.status !== "valid" || !keys(file,["path","ref","sha","status","partial","declarations"])
+      || typeof file.partial !== "boolean" || !Array.isArray(file.declarations) || file.declarations.length > 128) return false;
+    const names=new Set<string>();
+    return file.declarations.every((item:unknown)=>{
+      if (!record(item) || !keys(item,["name","async","parameters"]) || typeof item.name !== "string"
+        || !/^[A-Za-z_$][A-Za-z0-9_$]{0,95}$/.test(item.name) || names.has(item.name)
+        || typeof item.async !== "boolean" || !Number.isSafeInteger(item.parameters) || Number(item.parameters) < 0 || Number(item.parameters) > 128) return false;
+      names.add(item.name); return true;
+    });
+  });
+}
+
+async function runSyntaxWorker(input:SyntaxInput, options:{signal?:AbortSignal}, declarations:boolean):Promise<SyntaxResult | DeclarationResult> {
+  const unavailable = (reason:SyntaxUnavailableReason):SyntaxResult | DeclarationResult => ({status:"unavailable", reason});
   const signal = options.signal;
   if (signal?.aborted) return unavailable("cancelled");
   if (!validateSyntaxRequest(input)) return unavailable("invalid_input");
@@ -79,7 +101,7 @@ export async function checkTypeScriptSyntax(input:SyntaxInput, options:{signal?:
   return new Promise(resolve => {
     let child:ReturnType<typeof spawn>;
     try {
-      child = spawn(process.execPath, ["--max-old-space-size=128", "--max-semi-space-size=8", worker, "--perry-typescript-syntax"], {
+      child = spawn(process.execPath, ["--max-old-space-size=128", "--max-semi-space-size=8", worker, declarations ? "--perry-typescript-declarations" : "--perry-typescript-syntax"], {
         cwd:tmpdir(), env, stdio:["pipe", "pipe", "pipe"], windowsHide:true, shell:false,
       });
     } catch {resolve(unavailable(signal?.aborted ? "cancelled" : "worker_failure")); return;}
@@ -93,7 +115,7 @@ export async function checkTypeScriptSyntax(input:SyntaxInput, options:{signal?:
     const cancel = () => stop("cancelled");
     const timer = setTimeout(() => stop("timeout"), typescriptSyntaxLimits.timeoutMs);
     signal?.addEventListener("abort", cancel, {once:true});
-    const finish = (result:SyntaxResult) => {
+    const finish = (result:SyntaxResult | DeclarationResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -119,10 +141,20 @@ export async function checkTypeScriptSyntax(input:SyntaxInput, options:{signal?:
       if (failure || code !== 0) return finish(unavailable(failure ?? "worker_failure"));
       try {
         const output:unknown = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(Buffer.concat(chunks)));
-        finish(validateSyntaxReply(output, pinned) ? {status:"complete", ...output} : unavailable("invalid_worker_reply"));
+        if (declarations) finish(validateDeclarations(output,pinned) ? {status:"complete", ...output} : unavailable("invalid_worker_reply"));
+        else finish(validateSyntaxReply(output,pinned) ? {status:"complete", ...output} : unavailable("invalid_worker_reply"));
       } catch {finish(unavailable("invalid_worker_reply"));}
     });
     child.stdin!.end(payload);
     if (signal?.aborted) cancel();
   });
+}
+
+/** Parses supplied pinned text only. A successful parse is not a project typecheck. */
+export async function checkTypeScriptSyntax(input:SyntaxInput, options:{signal?:AbortSignal} = {}): Promise<SyntaxResult> {
+  return await runSyntaxWorker(input,options,false) as SyntaxResult;
+}
+
+export async function checkTypeScriptDeclarations(input:SyntaxInput, options:{signal?:AbortSignal} = {}):Promise<DeclarationResult> {
+  return await runSyntaxWorker(input,options,true) as DeclarationResult;
 }

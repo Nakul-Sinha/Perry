@@ -20,7 +20,7 @@ async function supervisor(t:TestContext, worker:string) {
   await writeFile(join(directory, "typescript-syntax.ts"), await readFile(new URL("../src/typescript-syntax.ts", import.meta.url)));
   await writeFile(join(directory, "typescript-syntax-worker.ts"), worker);
   const module:typeof import("../src/typescript-syntax.ts") = await import(pathToFileURL(join(directory, "typescript-syntax.ts")).href);
-  return {directory, check:module.checkTypeScriptSyntax};
+  return {directory, check:module.checkTypeScriptSyntax, declarations:module.checkTypeScriptDeclarations};
 }
 
 async function waitForPid(path:string):Promise<number> {
@@ -96,6 +96,20 @@ test("cancels the worker before launch and while it is running", async t => {
   active.abort();
   assert.deepEqual(await pending,{status:"unavailable",reason:"cancelled"});
   assert.throws(() => process.kill(pid,0),{code:"ESRCH"});
+});
+
+test("declaration mode cancels its worker and rejects malformed or foreign replies", async t => {
+  const stuck=await supervisor(t, `import {writeFileSync} from 'node:fs'; writeFileSync(new URL('./worker.pid',import.meta.url),String(process.pid)); setInterval(()=>{},1000);`);
+  const stop=new AbortController();
+  const pending=stuck.declarations(request(),{signal:stop.signal});
+  const pid=await waitForPid(join(stuck.directory,"worker.pid"));
+  stop.abort();
+  assert.deepEqual(await pending,{status:"unavailable",reason:"cancelled"});
+  assert.throws(()=>process.kill(pid,0),{code:"ESRCH"});
+  const invalid=await supervisor(t, `process.stdin.on('end',()=>process.stdout.write('{"private-source-marker":')); process.stdin.resume();`);
+  const result=await invalid.declarations(request());
+  assert.deepEqual(result,{status:"unavailable",reason:"invalid_worker_reply"});
+  assert.doesNotMatch(JSON.stringify(result),/private-source-marker/);
 });
 
 test("cancellation takes priority when a worker cannot be spawned", async t => {

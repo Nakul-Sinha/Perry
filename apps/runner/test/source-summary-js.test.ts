@@ -71,7 +71,7 @@ test("JavaScript writes and unsupported syntax cannot manufacture facts", async 
 });
 
 test("generated, minified, private and unsupported JavaScript source is withheld", async () => {
-  for (const path of ["handler.min.js", "handler.generated.js", "handler.bundle.js", "src/generated/handler.js", "credentials.js", "handler.ts"]) {
+  for (const path of ["handler.min.js", "handler.generated.js", "handler.bundle.js", "src/generated/handler.js", "credentials.js", "handler.d.ts"]) {
     const {snapshot, reads} = fixture("function handler() {}", "async function handler() {}", path);
     const result = await summarizeSourceChanges(snapshot);
     assert.deepEqual(result.changes, [], path);

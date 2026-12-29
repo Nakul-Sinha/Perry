@@ -66,7 +66,7 @@ Run `pnpm check:baseline` to measure the static reviewer on all 20 synthetic com
 
 Package summaries describe dependency additions, removals and numeric version changes. Custom URLs and local dependency locations are withheld from those summaries.
 
-[Source summaries](docs/source-summaries.md) also describe supported same-path `.mjs` and `.js` declaration changes, such as a named function becoming async or changing its parameter count. These bounded syntax facts do not establish runtime module mode, raise the readiness score or imply a verified bug.
+[Source summaries](docs/source-summaries.md) also describe supported same-path `.mjs`, `.js`, `.ts` and `.tsx` declaration changes, such as a named function becoming async or changing its parameter count. These bounded syntax facts do not establish runtime module mode or project compiler compatibility, raise the readiness score or imply a verified bug.
 
 Commit an optional [`.perry.yml` policy](docs/repository-policy.md) to the trusted base branch to select approved planning paths and lower the review deadline. Perry reads that pinned policy for reviews and questions. A PR's policy edits remain proposed changes, and unavailable profile or check requests remain explicit coverage gaps.
 
