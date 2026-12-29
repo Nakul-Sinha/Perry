@@ -95,9 +95,9 @@ test("signed mentions reach the runner, reconcile the PR pair and leave question
     return runLocal(join(root, "source.git"), r, refs, signal, undefined, approvedCheck("tests/tax.test.mjs", "tax.mjs"));
   }), scope);
   const delivery = randomUUID();
-  await send(11, "@Perry review", delivery);
-  await send(11, "@Perry review", delivery);
-  await send(11, "@Perry review");
+  await send(11, "@Perry review this PR", delivery);
+  await send(11, "@Perry review this PR", delivery);
+  await send(11, "@Perry review this PR");
   assert.equal(await store.workOne(async () => assert.fail("wrong repository consumed a request"), {...scope, repoId: "8"}), false);
   assert.equal(await work(), true);
   assert.equal(await work(), false);
@@ -117,12 +117,12 @@ test("signed mentions reach the runner, reconcile the PR pair and leave question
   assert.doesNotMatch(answer, /\/10/);
   assert.doesNotMatch(answer, /tax\.test\.mjs/);
   assert.deepEqual([...comments.entries()].slice(0, 2), pair);
-  await send(13, "@Peryy review");
+  await send(13, "@Peryy please review the pull request!");
   await work();
   assert.deepEqual([...comments.entries()].slice(0, 2), pair);
   assert.equal(comments.size, 3);
   permission = false;
-  await send(14, "@Perry review");
+  await send(14, "@Perry review this PR");
   await work();
   assert.equal(runs, 3);
   permission = true;

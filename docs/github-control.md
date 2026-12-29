@@ -20,9 +20,9 @@ In an open PR, that exact command starts a review and updates the two owned summ
 @Perry where is TAX_RATE defined?
 ```
 
-PR questions inspect the PR head. The pilot skips PR requests when the PR is no longer open. Questions in an ordinary issue inspect its repository's default-branch commit. Without a configured model, the answer lists matching committed source excerpts; it is a bounded search, not a general explanation engine. The selected API route can answer using those excerpts and validated citations. An issue comment asking exactly `@Perry review` gets a clarification to select a PR.
+PR questions inspect the PR head. The pilot skips PR requests when the PR is no longer open. Questions in an ordinary issue inspect its repository's default-branch commit. Without a configured model, the answer lists matching committed source excerpts; it is a bounded search, not a general explanation engine. The selected API route can answer using those excerpts and validated citations. A recognized review request in an issue gets a clarification to select a PR.
 
-Only `issue_comment` events with action `created` are processed. The mention must start the direct comment, allowing up to three leading spaces or initial blank lines. Quoted/fenced examples, inline review-thread comments, edits, bots, and empty requests do not trigger work. `@Perry review this PR` is a question rather than the exact review command. Effective repository write, maintain, or admin access is required; installation and comment ownership are checked again before publication.
+Only `issue_comment` events with action `created` are processed. The mention must start the direct comment, allowing up to three leading spaces or initial blank lines. Quoted/fenced examples, inline review-thread comments, edits, bots, and empty requests do not trigger work. Review requests include `@Perry review`, `@Perry review this PR` and `@Perry please review the pull request`. A request with additional instructions or questions is treated as a question. Effective repository write, maintain, or admin access is required; installation and comment ownership are checked again before publication.
 
 ## Operator prerequisites
 
