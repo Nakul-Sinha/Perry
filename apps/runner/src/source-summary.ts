@@ -2,19 +2,21 @@ import { parse } from "acorn";
 import type { Snapshot } from "./contracts.ts";
 import { containsSensitiveText } from "./model-context.ts";
 import { historySensitive } from "./history-context.ts";
+import {checkTypeScriptDeclarations, type SyntaxFile} from "./typescript-syntax.ts";
 
 type Signature = {async: boolean; parameters: number};
 const named = /^[A-Za-z_$][A-Za-z0-9_$]{0,95}$/;
-const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)|\.(?:min|generated|bundle)\.(?:mjs|js)$/i;
+const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)|\.(?:min|generated|bundle)\.(?:mjs|js|tsx?)$/i;
 const scope = "Source summaries cover only matched top-level named .mjs functions with simple identifier parameters; bodies, return types, default exports, generators, nested functions and methods are outside this profile.";
 const jsScope = "Source summaries compare only matched top-level named .js declaration syntax with simple identifier parameters using a module grammar. Runtime module mode, bodies, return types, default exports, generators, nested functions and methods are outside this profile.";
+const tsScope = "TypeScript summaries compare only unique top-level named function declaration syntax with simple identifier parameters using the bundled TypeScript 6.0.3 parser. Runtime behavior, project compiler compatibility, overloads, ambient or default exports, nested functions and methods are outside this profile.";
 const unsupported = "Some source summary bindings or syntax were unsupported or ambiguous; no semantic or refactoring change was inferred. Analysis is limited to 40,000 syntax objects per file.";
 const unavailable = "Some source summary evidence was unavailable or withheld by the source or sensitive-content filter.";
 const budget = "Source summaries reached the 24-path, 64 KiB-per-file or 512 KiB aggregate source limit.";
 const sensitive = (text: string) => containsSensitiveText(text) || historySensitive(text);
 
 function supportedPath(path: string): boolean {
-  return path.length > 0 && path.length <= 4096 && (path.endsWith(".mjs") || path.endsWith(".js")) && !path.startsWith("/") && !excluded.test(path)
+  return path.length > 0 && path.length <= 4096 && (path.endsWith(".mjs") || path.endsWith(".js") || /(?<!\.d)\.tsx?$/.test(path)) && !path.startsWith("/") && !excluded.test(path)
     && !/[\\:\x00-\x1f\x7f\p{Cf}\u2028\u2029]/u.test(path) && !sensitive(path)
     && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
@@ -100,6 +102,14 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
   const changes: string[] = [];
   const limitations = new Set<string>();
   let remaining = 512 * 1024;
+  const identity={base:snapshot.base,head:snapshot.head,mergeBase:snapshot.merge_base,read:snapshot.read};
+  const inventory=snapshot.changes.map(change=>({...change}));
+  const same=()=>snapshot.base === identity.base && snapshot.head === identity.head && snapshot.merge_base === identity.mergeBase
+    && snapshot.read === identity.read && snapshot.changes.length === inventory.length && snapshot.changes.every((change,index)=>{
+      const prior=inventory[index]!;
+      return change.path === prior.path && change.status === prior.status && change.previousPath === prior.previousPath && change.copied === prior.copied;
+    });
+  const tsFiles:SyntaxFile[] = [], tsPaths:string[] = [];
   if (snapshot.changes.length > 24) limitations.add(budget);
   const emit = (fact: string) => {
     if (sensitive(fact)) {limitations.add(unavailable); return;}
@@ -133,12 +143,20 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
       limitations.add(change.path.endsWith(".mjs") ? "Some changed paths are outside the unique same-path .mjs source summary profile."
         : "Some changed paths are outside the unique same-path .mjs or .js source summary profile."); continue;
     }
-    const isJs = change.path.endsWith(".js");
-    limitations.add(isJs ? jsScope : scope);
+    const isTs = /\.tsx?$/.test(change.path), isJs = change.path.endsWith(".js");
+    limitations.add(isTs ? tsScope : isJs ? jsScope : scope);
+    if (isTs && !same()) {limitations.add(unavailable); continue;}
     const before = await read("merge_base", change.path);
     if (before === undefined) continue;
     const after = await read("head", change.path);
     if (after === undefined) continue;
+    if (isTs) {
+      if (!same()) {limitations.add(unavailable); continue;}
+      tsFiles.push({path:change.path,ref:"merge_base",sha:identity.mergeBase,text:before},
+        {path:change.path,ref:"head",sha:identity.head,text:after});
+      tsPaths.push(change.path);
+      continue;
+    }
     try {
       const old = signatures(before, isJs), current = signatures(after, isJs);
       if (old.partial || current.partial) limitations.add(unsupported);
@@ -151,6 +169,28 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
       }
     } catch {limitations.add(unsupported);}
     signal?.throwIfAborted();
+  }
+  if (tsFiles.length) {
+    const result=await checkTypeScriptDeclarations({schema:1,files:tsFiles},signal ? {signal} : {});
+    signal?.throwIfAborted();
+    if (!same() || result.status !== "complete") limitations.add(unavailable);
+    else for (const path of tsPaths) {
+      const before=result.files.find(file=>file.path === path && file.ref === "merge_base");
+      const after=result.files.find(file=>file.path === path && file.ref === "head");
+      if (!before || !after || before.status !== "valid" || after.status !== "valid") {limitations.add(unsupported); continue;}
+      if (before.partial || after.partial) limitations.add(unsupported);
+      const old=new Map(before.declarations.map(item=>[item.name,item]));
+      for (const current of after.declarations) {
+        const prior=old.get(current.name);
+        if (!prior) continue;
+        if (sensitive(current.name) || /password|passwd|secret|token|credential|private[-_]?key|authorization/i.test(current.name)) {
+          limitations.add(unavailable); continue;
+        }
+        const label="Changed declaration of "+current.name+" in "+path;
+        if (prior.async !== current.async) emit(label+" from "+(prior.async ? "async to sync." : "sync to async."));
+        if (prior.parameters !== current.parameters) emit(label+" parameter count from "+prior.parameters+" to "+current.parameters+".");
+      }
+    }
   }
   return {changes, limitations: [...limitations]};
 }

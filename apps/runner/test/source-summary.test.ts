@@ -120,7 +120,7 @@ test("unsafe or oversized identifiers are omitted with a constant gap", async ()
 });
 
 test("sensitive, generated and unsupported paths are skipped without reading source", async () => {
-  for (const path of ["handler.ts", ".private/handler.mjs", "credentials.mjs", "src/generated/handler.mjs", "vendor/handler.mjs", "handler.min.mjs",
+  for (const path of ["handler.d.ts", ".private/handler.mjs", "credentials.mjs", "src/generated/handler.mjs", "vendor/handler.mjs", "handler.min.mjs",
     "src/ghp_" + "a".repeat(30) + ".mjs", "src/\u202ehandler.mjs"]) {
     const {source, reads} = snapshot("function handler() {}", "async function handler() {}", path);
     const result = await summarizeSourceChanges(source); assert.deepEqual(result.changes, []); assert.deepEqual(reads, []);
