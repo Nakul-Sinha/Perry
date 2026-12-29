@@ -1,6 +1,7 @@
 import type {BlobRead, Revision, Snapshot} from "./contracts.ts";
 import type {ContextFile} from "./model-review.ts";
 import {isPlanningPath, type RepositoryPolicy} from "./repository-policy.ts";
+import {schemaMigrationPath, schemaMigrationText} from "./sql-context.ts";
 
 export type ChangedPeerProof = Readonly<object>;
 type Change = Snapshot["changes"][number];
@@ -10,14 +11,14 @@ type Binding = {snapshot:Snapshot; read:Snapshot["read"]; base:string; head:stri
   changes:Change[]; context:ContextFile[]; sources:Source[]; peers:readonly Peer[]; policy:RepositoryPolicy | undefined; planningPaths:string | undefined};
 const proofs = new WeakMap<ChangedPeerProof, Binding>();
 const sha = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const source = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
+const source = /\.(?:[cm]?[jt]sx?|py|go|rs|sql)$/i;
 const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)/i;
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b|\b(?:token|password|passwd|secret|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]+["']|\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@)/i;
 const secretKey = /password|passwd|secret|token|authorization|(?:api|access|auth|private)[-_]?key|(?:^|[^a-z])_auth(?:$|[^a-z])/i;
 const unavailable = "Changed peer source could not be represented safely within its bounds.";
 
 function safePath(path:unknown, allowPeer = false): path is string {
-  return typeof path === "string" && path.length <= 4096 && (source.test(path) || allowPeer && (/\.md$/i.test(path) || /(?:^|\/)package(?:-lock)?\.json$/.test(path))) && !excluded.test(path) && !sensitive.test(path)
+  return typeof path === "string" && path.length <= 4096 && (source.test(path) || allowPeer && (/\.md$/i.test(path) || /(?:^|\/)package(?:-lock)?\.json$/.test(path))) && (!/\.sql$/i.test(path) || schemaMigrationPath(path)) && !excluded.test(path) && !sensitive.test(path)
     && !/[\\\x00-\x1f\x7f\uD800-\uDFFF]/u.test(path) && !/^[a-z]:/i.test(path)
     && path.split("/").every(part => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 }
@@ -119,7 +120,8 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
     for (const change of changes) {
       const before = await read("merge_base", change.path), after = await read("head", change.path);
       const validText = (blob:BlobRead) => blob.kind === "text" && Buffer.byteLength(blob.text) <= 12 * 1024
-        && !sensitive.test(blob.text) && (!/(?:^|\/)package(?:-lock)?\.json$/.test(change.path)
+        && !sensitive.test(blob.text) && (!/\.sql$/i.test(change.path) || schemaMigrationText(blob.text))
+        && (!/(?:^|\/)package(?:-lock)?\.json$/.test(change.path)
           || safeManifest(blob.text, /(?:^|\/)package-lock\.json$/.test(change.path)));
       if (change.status === "added" ? before.kind !== "missing" || !validText(after)
         : change.status === "deleted" ? !validText(before) || after.kind !== "missing"

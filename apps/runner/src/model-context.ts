@@ -5,14 +5,16 @@ import { isPlanningPath, type RepositoryPolicy } from "./repository-policy.ts";
 import { indexTypeScript, typescriptIndexLimits, type TypeScriptIndexInput } from "./typescript-index.ts";
 import { projectRootAliases } from "./typescript-config.ts";
 import { collectHistory } from "./history-context.ts";
+import {schemaMigrationPath, schemaMigrationText} from "./sql-context.ts";
 
-const code = /\.(?:[cm]?[jt]sx?|py|go|rs)$/i;
+const code = /\.(?:[cm]?[jt]sx?|py|go|rs|sql)$/i;
+const sql = /\.sql$/i;
 const plan = /^(?:docs\/(?:plans?\/|adr\/)[^/]+|docs\/(?:plan|project idea)|(?:plan|project idea))\.md$/i;
 const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)/i;
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/;
 
 export function questionPath(path: string, policy?: RepositoryPolicy): boolean {
-  return !excluded.test(path) && (code.test(path) || (policy ? isPlanningPath(path, policy) : plan.test(path)) || /(?:^|\/)README\.md$/i.test(path));
+  return !excluded.test(path) && ((code.test(path) && !sql.test(path)) || (policy ? isPlanningPath(path, policy) : plan.test(path)) || /(?:^|\/)README\.md$/i.test(path));
 }
 export function containsSensitiveText(text: string): boolean { return sensitive.test(text); }
 
@@ -147,6 +149,7 @@ function pythonNames(text: string) {
 }
 
 function sourceNames(text: string, path: string) {
+  if (sql.test(path)) return {words:new Set<string>(), symbols:[] as string[], imports:[] as string[], ambiguity:undefined};
   if (path.toLowerCase().endsWith(".py")) return pythonNames(text);
   const clean = text.replace(/\x60(?:\\[\s\S]|[^\x60\\])*\x60|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,
     token => token.startsWith("/") || token.startsWith(String.fromCharCode(96)) ? " " : token);
@@ -199,7 +202,8 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
       const blob = await snapshot.read(ref, path);
       signal?.throwIfAborted();
       if (blob.kind !== "text") {sourceGap = true; limitations.add("Some source context was unavailable at its pinned revision.");}
-      else if (Buffer.byteLength(blob.text) > 12 * 1024 || sensitive.test(blob.text)) {
+      else if (Buffer.byteLength(blob.text) > 12 * 1024 || sensitive.test(blob.text)
+        || (sql.test(path) && (!schemaMigrationPath(path) || !schemaMigrationText(blob.text)))) {
         sourceGap = true;
         limitations.add("Some source was withheld by the size or sensitive-content filter.");
       } else text = blob.text;
@@ -245,6 +249,10 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     limitations.add("Some changed paths exceeded the six-path context limit or belong to another batch. Cross-batch dependencies may be missing.");
   }
   for (const change of selectedChanges) {
+    if (sql.test(change.path)) {
+      sourceGap = true;
+      limitations.add("SQL migration context is restricted to a narrow schema profile. Dialect, database state, cross-language use and runtime behavior are not verified; screening cannot prove identifiers contain no private information.");
+    }
     if (change.status !== "deleted") await add("head", change.path, true);
     if (change.status !== "added" || change.previousPath) await add("merge_base", change.previousPath ?? change.path, true);
   }
@@ -268,7 +276,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
     }
     const head = new Set(inventory.filter(path => code.test(path) && !excluded.test(path) && !sensitive.test(path)));
     const seeds = files.filter(file => file.changed);
-    const candidates = [...head].filter(path => !changedPaths.has(path));
+    const candidates = [...head].filter(path => !changedPaths.has(path) && !sql.test(path));
     if (seeds.length && candidates.length && (remaining <= 0 || files.length >= 24)) {
       sourceGap = true;
       limitations.add("Related-source search was skipped because the model context budget was exhausted.");
