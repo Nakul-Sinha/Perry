@@ -1,6 +1,7 @@
 import type { BlobRead, Finding, Inspection, Snapshot } from "./contracts.ts";
 import { containsSensitiveText } from "./model-context.ts";
 import { privateReviewPath, privateSummaryIdentifier } from "./summary-privacy.ts";
+import { historySensitive } from "./history-context.ts";
 
 // Bound the work per review before admitting more manifests or script checks.
 const manifestBudget = 32;
@@ -177,12 +178,14 @@ async function hasCustomNpmConfig(
   return false;
 }
 
-export async function inspect(snapshot: Snapshot): Promise<Inspection> {
+export async function inspect(snapshot: Snapshot): Promise<Inspection & {packageDetail?:string}> {
   const result: Inspection = {
     changes: [], findings: [], coverage: [],
     limitations: [],
   };
   let manifestCount = 0;
+  let packageDetail:string | undefined;
+  let withheldPackageDetail = false;
   const configs = new Map<string, boolean>();
   for (const { path, status, previousPath, copied } of snapshot.changes) {
     const privatePath = privateReviewPath(path) || (previousPath !== undefined && privateReviewPath(previousPath));
@@ -245,7 +248,12 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
         }
         const details = [status === "modified" ? describeScripts(path, base.scripts, head.scripts) : undefined,
           describeDependencies(path, base.data, head.data)].filter(Boolean);
-        if (details.length) summary = details.join(" ");
+        if (details.length) {
+          summary = details.join(" ");
+          if (Buffer.byteLength(summary) > 4096 || historySensitive(summary)
+            || /password|passwd|secret|token|credential|(?:api|access|auth|private)[-_]?key|authorization/i.test(summary)) withheldPackageDetail = true;
+          else if (!packageDetail) packageDetail = summary;
+        }
       }
     }
     result.coverage.push({ path, disposition: gap ? "incomplete" : "checked", reason: gap ?? "Checked JSON syntax and direct npm script delegation." });
@@ -257,5 +265,6 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
   if (manifestCount) {
     result.limitations.push("Manifest analysis checks JSON syntax and direct npm script delegation under default settings. Package scripts were inspected as source only.");
   }
-  return result;
+  if (withheldPackageDetail) result.limitations.push("Some package details were withheld from summary prioritization by the sensitive-content filter.");
+  return packageDetail ? {...result,packageDetail} : result;
 }

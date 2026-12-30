@@ -21,6 +21,8 @@ The collector reads at most 24 changed inventory entries, 64 KiB per file and 51
 
 Summary facts have no authority over source coverage, findings, check outcomes or merge readiness. A useful description can accompany a partial review. Failed or canceled assessments retain the existing conservative report behavior.
 
+For new local assessments, up to two declaration facts and one safely formatted package detail are placed before generic file summaries, so the six visible review bullets can include both. The full set of existing summary items stays in the structured assessment. If a package detail was outside the original file summary limit, it is added separately and explicitly marked as included in the existing additional-file count. Potentially sensitive names are withheld from package detail prioritization; this heuristic cannot identify every private name.
+
 ## Reproduce
 
 After the [local setup](../README.md#local-setup), run:
