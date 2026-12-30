@@ -22,6 +22,26 @@ function fixture() {
 const proposed=(claim:unknown)=>JSON.stringify({candidates:[claim],incomplete:false});
 const decided=(decision:unknown)=>JSON.stringify({decisions:[decision]});
 
+test("sensitive added-file verifier fields are withheld with a material gap",async()=>{
+  for (const field of ["trigger","impact","counterEvidence","reason"] as const) {
+    const {files,snapshot,claim,accepted}=fixture();
+    const {proof}=await verifyAddedSources(snapshot,files);
+    const result=await investigate(files,async role=>role === "investigator" ? proposed(claim)
+      : decided({...accepted,[field]:'password="synthetic-private-value"'}),undefined,[],proof);
+    assert.deepEqual(result.findings,[],field);
+    assert.deepEqual(result.coveredPaths,[],field);
+    assert.match(result.limitations.join(" "),/withheld by the sensitive-content filter/);
+    assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value/);
+  }
+  const {files,snapshot,claim,accepted}=fixture();
+  const {proof}=await verifyAddedSources(snapshot,files);
+  const split=await investigate(files,async role=>role === "investigator" ? proposed(claim)
+    : decided({...accepted,reason:"ghp_",counterEvidence:"a".repeat(30)}),undefined,[],proof);
+  assert.deepEqual(split.findings,[]);
+  assert.match(split.limitations.join(" "),/withheld by the sensitive-content filter/);
+  assert.doesNotMatch(JSON.stringify(split),/ghp_|a{30}/);
+});
+
 test("pinned absence enables added-only source while the verifier independently establishes introduction",async()=>{
   const {files,snapshot,reads,claim,accepted}=fixture();
   const {proof,limitations}=await verifyAddedSources(snapshot,files);

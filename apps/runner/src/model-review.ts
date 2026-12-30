@@ -3,7 +3,7 @@ import { openaiMessage } from "./openai.ts";
 import { opencodeMessage } from "./opencode.ts";
 import { postModelJson } from "./provider-http.ts";
 import { nativeClaudeBackend, NativeClaudeUnavailable } from "./native-claude.ts";
-import { payloadWithHistory, type HistoryContext } from "./history-context.ts";
+import { historySensitive, payloadWithHistory, type HistoryContext } from "./history-context.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
 import {readChangedPeers, type ChangedPeerProof} from "./changed-peers.ts";
 
@@ -207,6 +207,22 @@ function short(value: unknown, limit = 480): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= limit;
 }
 
+// This known-pattern screen cannot detect every secret or private value.
+function sensitiveFindingText(...values:unknown[]): boolean {
+  const text=values.filter((value):value is string=>typeof value === "string");
+  const identifier=/\b[A-Za-z_$][A-Za-z0-9_$]*(?:password|passwd|secret|token|credential|authorization|(?:api|access|auth|private)[-_]?key)[A-Za-z0-9_$]*\b|\b(?:api|access|auth|private)[-_]?key\b/i;
+  const camel=/\b(?:[Pp]assword|[Pp]asswd|[Ss]ecret|[Tt]oken|[Cc]redential|[Aa]uthorization)[A-Z][A-Za-z0-9_$]*\b/;
+  if (text.some(value=>identifier.test(value) || camel.test(value)) || historySensitive(text.join("\n")) || historySensitive(text.join(""))) return true;
+  for (let start=0;start<text.length;start++) {
+    let joined="";
+    for (let end=start;end<text.length;end++) {
+      joined+=text[end]!;
+      if (historySensitive(joined)) return true;
+    }
+  }
+  return text.some((value,index)=>text.some((other,otherIndex)=>index !== otherIndex && historySensitive(value+other)));
+}
+
 function readReply(text: string): Record<string, unknown> {
   if (Buffer.byteLength(text) > maxReply) throw new Error();
   const value: unknown = JSON.parse(text);
@@ -343,7 +359,10 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
     const cases: Candidate[] = [];
     for (const item of proposal.candidates.slice(0, maxCases)) {
       const checked = candidate(item, context, additions, renames);
-      if (checked) cases.push(checked);
+      if (checked && sensitiveFindingText(checked.title,checked.trigger,checked.impact,checked.fix)) {
+        complete = false; gaps.add("A proposed finding was withheld by the sensitive-content filter.");
+      }
+      else if (checked) cases.push(checked);
       else { complete = false; gaps.add("A candidate lacked a verified changed line, merge-base citation or added-file absence."); }
     }
     if (!cases.length) return result();
@@ -373,6 +392,11 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
         continue;
       }
       const file = context[proof.cause.file]!;
+      if (sensitiveFindingText(decision.reason,...(proof.prior ? [] : [decision.trigger,decision.impact,decision.counterEvidence]))) {
+        complete = false;
+        gaps.add("A proposed finding was withheld by the sensitive-content filter.");
+        continue;
+      }
       let id = "model:" + file.path + ":" + proof.cause.line;
       const binding = item.missingExport;
       const independent = missingExport(decision.missingExport, context);
@@ -385,16 +409,22 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
         if (importFindings.some(issue => issue.id === causeId && issue.evidence.sha === caller.sha
           && issue.evidence.path === caller.path && issue.evidence.line === binding.importer.line)) id = causeId;
       }
-      if (accepted.has(id)) continue;
-      accepted.add(id);
       const previous = proof.prior ? " Previous behavior at " + context[proof.prior.file]!.sha + ":" + context[proof.prior.file]!.path + ":" + proof.prior.line + ". "
         : " Added source absent at merge base " + additions.find(added => added.file === file)!.mergeBase + ":" + file.path + ". ";
-      findings.push({
+      const finding:Finding = {
         id, title: item.title, trigger: proof.prior ? item.trigger : String(decision.trigger), severity: item.severity, fix: item.fix,
         impact: (proof.prior ? item.impact : String(decision.impact)) + previous + decision.reason
           + (proof.prior ? "" : " Counterevidence checked: " + decision.counterEvidence),
         evidence: { path: file.path, line: proof.cause.line, sha: file.sha },
-      });
+      };
+      if (sensitiveFindingText(finding.id,finding.title,finding.trigger,finding.impact,finding.fix,finding.evidence.path)) {
+        complete = false;
+        gaps.add("A proposed finding was withheld by the sensitive-content filter.");
+        continue;
+      }
+      if (accepted.has(id)) continue;
+      accepted.add(id);
+      findings.push(finding);
     }
   } catch (error) {
     complete = false;

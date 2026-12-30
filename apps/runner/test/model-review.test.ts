@@ -73,6 +73,86 @@ test("the fresh verifier independently cites both source versions before a findi
   assert.ok(review.findings[0]?.impact.includes(oldSha));
 });
 
+test("sensitive investigator text is withheld before verifier dispatch", async () => {
+  const secret='password="synthetic-private-value"';
+  for (const field of ["title","trigger","impact","fix"] as const) {
+    let calls=0;
+    const review=await investigate(source,async role=>{calls++; assert.equal(role,"investigator"); return draft([{...item,[field]:secret}]);});
+    assert.equal(calls,1,field);
+    assert.deepEqual(review.findings,[]);
+    assert.deepEqual(review.coveredPaths,[]);
+    assert.match(review.limitations.join(" "),/withheld by the sensitive-content filter/);
+    assert.doesNotMatch(JSON.stringify(review),/synthetic-private-value/);
+  }
+  for (const secret of ["ghp_"+"a".repeat(30), "https://fixture:synthetic-private-value@example.invalid/db"]) {
+    const review=await investigate(source,async role=>{assert.equal(role,"investigator"); return draft([{...item,impact:secret}]);});
+    assert.deepEqual(review.findings,[]);
+    assert.deepEqual(review.coveredPaths,[]);
+    assert.doesNotMatch(JSON.stringify(review),/ghp_|synthetic-private-value/);
+  }
+  const split=await investigate(source,async role=>{
+    assert.equal(role,"investigator");
+    return draft([{...item,title:"password",trigger:'="synthetic-private-value"'}]);
+  });
+  assert.deepEqual(split.findings,[]);
+  assert.doesNotMatch(JSON.stringify(split),/synthetic-private-value/);
+  const splitToken=await investigate(source,async role=>{
+    assert.equal(role,"investigator");
+    return draft([{...item,title:"ghp_",trigger:"a".repeat(30)}]);
+  });
+  assert.deepEqual(splitToken.findings,[]);
+  assert.doesNotMatch(JSON.stringify(splitToken),/ghp_|a{30}/);
+  const splitThree=await investigate(source,async role=>{
+    assert.equal(role,"investigator");
+    return draft([{...item,title:"Regression",trigger:"gh",impact:"p_",fix:"a".repeat(30)}]);
+  });
+  assert.deepEqual(splitThree.findings,[]);
+  assert.match(splitThree.limitations.join(" "),/withheld by the sensitive-content filter/);
+  const identifier=await investigate(source,async role=>{
+    assert.equal(role,"investigator");
+    return draft([{...item,title:"customerPassword"}]);
+  });
+  assert.deepEqual(identifier.findings,[]);
+  assert.doesNotMatch(JSON.stringify(identifier),/customerPassword/);
+});
+
+test("ordinary discussion of passwords and tokens is not a sensitive identifier", async () => {
+  const clean={...item,title:"Password validation fails",trigger:"Submit a password with fewer characters.",
+    impact:"The application accepts weak passwords.",fix:"Reject passwords below the minimum length."};
+  const review=await investigate(source,async role=>role === "investigator" ? draft([clean]) : verified({...accepted,reason:"The password guard is missing."}));
+  assert.equal(review.findings.length,1);
+  assert.equal(review.findings[0]!.title,clean.title);
+});
+
+test("sensitive verifier reasoning and source paths are not published", async () => {
+  const privatePath="src/ghp_"+"a".repeat(30)+".ts";
+  for (const variant of ["reason","path"] as const) {
+    const files=variant === "path" ? source.map(file=>file.path === "tax.ts" ? {...file,path:privatePath} : file) : source;
+    const reason=variant === "reason" ? 'password="synthetic-private-value"' : accepted.reason;
+    const review=await investigate(files,async role=>role === "investigator" ? draft([item]) : verified({...accepted,reason}));
+    assert.deepEqual(review.findings,[],variant);
+    assert.deepEqual(review.coveredPaths,[],variant);
+    assert.match(review.limitations.join(" "),/withheld by the sensitive-content filter/);
+    assert.doesNotMatch(JSON.stringify(review),/synthetic-private-value|ghp_/);
+  }
+});
+
+test("withholding one unsafe proposal retains independently supported clean findings", async () => {
+  let calls=0;
+  const review=await investigate(source,async (role,payload)=>{
+    calls++;
+    if (role === "investigator") return draft([{...item,title:'password="synthetic-private-value"'},item]);
+    assert.doesNotMatch(payload,/synthetic-private-value/);
+    return verified(accepted);
+  });
+  assert.equal(calls,2);
+  assert.equal(review.findings.length,1);
+  assert.equal(review.findings[0]!.title,item.title);
+  assert.deepEqual(review.coveredPaths,[]);
+  assert.match(review.limitations.join(" "),/withheld by the sensitive-content filter/);
+  assert.doesNotMatch(JSON.stringify(review),/synthetic-private-value/);
+});
+
 test("a refuted candidate stays out of the findings and an unresolved claim leaves a gap", async () => {
   for (const verdict of ["reject", "unresolved"]) {
     const review = await investigate(source, async role => role === "investigator" ? draft([item]) : verified({
