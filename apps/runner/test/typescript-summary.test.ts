@@ -99,7 +99,8 @@ test("real Git TypeScript declarations use pinned commits and never execute sour
     {env:{...env,TEMP:process.env.TEMP,TMP:process.env.TMP},encoding:"utf8",timeout:60000,maxBuffer:2*1024*1024,windowsHide:true});
   assert.equal(run.status,0,run.stderr);
   const report=JSON.parse(run.stdout);
-  assert.ok(report.assessment.changes.includes("Changed declaration of handler in handler.ts from sync to async."));
+  assert.ok(report.assessment.changes.includes("Changed declaration of handler in handler.ts from sync to async."),
+    JSON.stringify({status:report.assessment.status,changes:report.assessment.changes,limitations:report.assessment.limitations}));
   assert.equal(report.recommendation,"HOLD");
   assert.equal(existsSync(join(root,"EXECUTED_MARKER")),false);
 });

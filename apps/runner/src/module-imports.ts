@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { parse } from "acorn";
 import type { Finding, Revision, Snapshot } from "./contracts.ts";
+import { privateReviewPath, privateSummaryIdentifier } from "./summary-privacy.ts";
 
 type Binding = { target: string; name: string; line: number; check: boolean };
 type Module = { imports: Binding[]; exports: Set<string> | null; hasUnsupportedImports: boolean };
@@ -120,6 +121,9 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
   }
 
   function record(path: string, { target, name, line }: Binding, previouslyExported: boolean) {
+    if (privateReviewPath(path) || privateReviewPath(target) || privateSummaryIdentifier(name)) {
+      limits.add("Some import evidence was withheld by the privacy filter."); return;
+    }
     const id = "esm-export:" + target + ":" + name;
     if (!findings.has(id)) findings.set(id, {
       id, title: "Missing named export: " + name, severity: "medium",
@@ -131,7 +135,10 @@ export async function inspectImports(snapshot: Snapshot): Promise<{ findings: Fi
     });
   }
 
-  function recordDeleted(path: string, {target, line}: Binding) {
+  function recordDeleted(path: string, {target, name, line}: Binding) {
+    if (privateReviewPath(path) || privateReviewPath(target) || privateSummaryIdentifier(name)) {
+      limits.add("Some import evidence was withheld by the privacy filter."); return;
+    }
     const id = "esm-deleted-module:" + target;
     if (!findings.has(id)) findings.set(id, {
       id, title: "Deleted module still imported", severity: "medium",

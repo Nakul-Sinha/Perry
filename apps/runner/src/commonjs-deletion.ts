@@ -2,13 +2,14 @@ import {posix} from "node:path";
 import {parse} from "acorn";
 import type {Finding, Snapshot} from "./contracts.ts";
 import {containsSensitiveText} from "./model-context.ts";
+import {privateReviewPath} from "./summary-privacy.ts";
 
 const pathPart = /^[A-Za-z0-9_$~-][A-Za-z0-9_.$~-]*$/;
 const excluded = /(?:^|\/)(?:node_modules|vendor|dist|build|coverage|generated)(?:\/|$)|(?:^|[\/._-])(?:credentials?|secrets?|passwords?|private[-_]?key)(?:[\/._-]|$)/i;
 const limitation = "CommonJS deletion checking covers only a first-statement literal .cjs require and a simple prior provider. Other loading, reachability and runtime behavior remain unassessed.";
 
 function eligible(path:string) {
-  return path.endsWith(".cjs") && path.length <= 4096 && !excluded.test(path) && !containsSensitiveText(path)
+  return path.endsWith(".cjs") && path.length <= 4096 && !excluded.test(path) && !containsSensitiveText(path) && !privateReviewPath(path)
     && path.split("/").every(part => pathPart.test(part) && part !== "." && part !== "..");
 }
 
@@ -69,6 +70,9 @@ export async function inspectCommonjsDeletions(snapshot:Snapshot, signal?:AbortS
     const inventory = await snapshot.listPaths("head");
     signal?.throwIfAborted();
     if (!same()) throw new Error();
+    if (inventory.some(path => path.endsWith(".cjs") && privateReviewPath(path))) {
+      limitations.add("Some CommonJS paths were withheld by the privacy filter.");
+    }
     const inventoryPaths = new Set(inventory);
     const changed = new Set(changes.map(change => change.path));
     const candidates = inventory.filter(path => eligible(path) && !changed.has(path));

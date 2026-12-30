@@ -1,6 +1,7 @@
 import {parse} from "acorn";
 import type {Snapshot} from "./contracts.ts";
 import {containsSensitiveText} from "./model-context.ts";
+import {privateSummaryIdentifier} from "./summary-privacy.ts";
 
 const dependency = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const safePart = /^[A-Za-z0-9_$~-][A-Za-z0-9_.$~-]*$/;
@@ -57,7 +58,7 @@ export async function answerDependency(snapshot:Snapshot, request:{name:string; 
   const unavailable = "## Perry answer\n\nThe declared dependency could not be established from a unique eligible pinned manifest.";
   const {name,path} = request;
   signal?.throwIfAborted();
-  if (!id.test(snapshot.head) || !dependency.test(name) || name.length > 128 || privateName.test(name) || containsSensitiveText(name)
+  if (!id.test(snapshot.head) || !dependency.test(name) || name.length > 128 || privateName.test(name) || containsSensitiveText(name) || privateSummaryIdentifier(name)
     || path.length > 4096 || path.split("/").at(-1) !== "package.json" || privateName.test(path) || containsSensitiveText(path)
     || path.split("/").some(part => !safePart.test(part) || [".", "..", "node_modules", "vendor", "dist", "build", "coverage", "generated"].includes(part.toLowerCase()))) return unavailable;
   const head = snapshot.head, read = snapshot.read, list = snapshot.listPaths;

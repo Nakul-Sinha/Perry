@@ -6,6 +6,7 @@ import { indexTypeScript, typescriptIndexLimits, type TypeScriptIndexInput } fro
 import { projectRootAliases } from "./typescript-config.ts";
 import { collectHistory, historySensitive } from "./history-context.ts";
 import {schemaMigrationPath, schemaMigrationText} from "./sql-context.ts";
+import {privateReviewPath} from "./summary-privacy.ts";
 
 const code = /\.(?:[cm]?[jt]sx?|py|go|rs|sql)$/i;
 const sql = /\.sql$/i;
@@ -14,11 +15,11 @@ const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\
 const sensitive = /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/;
 
 export function questionPath(path: string, policy?: RepositoryPolicy): boolean {
-  return !excluded.test(path) && ((code.test(path) && !sql.test(path)) || (policy ? isPlanningPath(path, policy) : plan.test(path)) || /(?:^|\/)README\.md$/i.test(path));
+  return !excluded.test(path) && !privateReviewPath(path) && ((code.test(path) && !sql.test(path)) || (policy ? isPlanningPath(path, policy) : plan.test(path)) || /(?:^|\/)README\.md$/i.test(path));
 }
-export function containsSensitiveText(text: string): boolean { return sensitive.test(text); }
+export function containsSensitiveText(text: string): boolean { return sensitive.test(text) || historySensitive(text); }
 
-export const compilerSourcePath = (path: string) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) && !excluded.test(path) && !sensitive.test(path);
+export const compilerSourcePath = (path: string) => /\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) && !excluded.test(path) && !containsSensitiveText(path) && !privateReviewPath(path);
 
 // Offsets refer to the original UTF16 text. Masking strings and comments keeps
 // retrieval queries away from examples without changing their source positions.
@@ -61,7 +62,7 @@ export async function compilerContext(snapshot: Snapshot, files: {path: string; 
     signal?.throwIfAborted();
     if (config.kind === "text") {
       const projected = projectRootAliases(config.text);
-      aliases = projected.aliases.filter(alias => !sensitive.test(alias.pattern) && !alias.targets.some(path => sensitive.test(path)));
+      aliases = projected.aliases.filter(alias => !containsSensitiveText(alias.pattern) && !alias.targets.some(path => containsSensitiveText(path)));
       if (aliases.length !== projected.aliases.length) {
         materialGap = true;
         limitations.push("Some TypeScript alias configuration was withheld by the sensitive-content filter.");
@@ -194,7 +195,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   let remaining = 48 * 1024;
   async function read(ref: Revision, path: string): Promise<string | null> {
     signal?.throwIfAborted();
-    if (sensitive.test(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return null;}
+    if (containsSensitiveText(path) || privateReviewPath(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return null;}
     const key = ref + ":" + path;
     if (textCache.has(key)) return textCache.get(key)!;
     let text: string | null = null;
@@ -202,7 +203,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
       const blob = await snapshot.read(ref, path);
       signal?.throwIfAborted();
       if (blob.kind !== "text") {sourceGap = true; limitations.add("Some source context was unavailable at its pinned revision.");}
-      else if (Buffer.byteLength(blob.text) > 12 * 1024 || sensitive.test(blob.text)
+      else if (Buffer.byteLength(blob.text) > 12 * 1024 || containsSensitiveText(blob.text)
         || (sql.test(path) && (!schemaMigrationPath(path) || !schemaMigrationText(blob.text)))) {
         sourceGap = true;
         limitations.add("Some source was withheld by the size or sensitive-content filter.");
@@ -214,7 +215,7 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   async function add(ref: Revision, path: string, changed: boolean) {
     const key = ref + ":" + path;
     if (paths.has(key) || excluded.test(path) || !(code.test(path) || planningPath(path))) return;
-    if (sensitive.test(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return;}
+    if (containsSensitiveText(path) || privateReviewPath(path)) {sourceGap = true; limitations.add("Some source paths were withheld by the sensitive-content filter."); return;}
     paths.add(key);
     if (files.length >= 24 || remaining <= 0) {
       sourceGap = true;
@@ -239,13 +240,13 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
   }
 
   const changedPaths = new Set(snapshot.changes.map(change => change.path));
-  const interesting = snapshot.changes.filter(change => code.test(change.path) && !excluded.test(change.path) && !sensitive.test(change.path));
+  const interesting = snapshot.changes.filter(change => code.test(change.path) && !excluded.test(change.path) && !containsSensitiveText(change.path) && !privateReviewPath(change.path));
   const validOffset = Number.isSafeInteger(changedOffset) && changedOffset >= 0
     && (changedOffset === 0 || changedOffset < interesting.length);
   const selectedChanges = validOffset ? interesting.slice(changedOffset, changedOffset + 6) : [];
   const hasMoreChanged = validOffset && changedOffset + selectedChanges.length < interesting.length;
   if (!validOffset) {sourceGap = true; limitations.add("The requested changed-source batch is unavailable.");}
-  if (snapshot.changes.some(change => code.test(change.path) && !excluded.test(change.path) && sensitive.test(change.path))) {
+  if (snapshot.changes.some(change => code.test(change.path) && !excluded.test(change.path) && (containsSensitiveText(change.path) || privateReviewPath(change.path)))) {
     sourceGap = true;
     limitations.add("Some source paths were withheld by the sensitive-content filter.");
   }
@@ -275,11 +276,11 @@ export async function collectContext(snapshot: Snapshot, policy?: RepositoryPoli
       if (!files.some(file => file.ref === "base" && file.path === path)) planningGap = true;
     }
     const inventory = await snapshot.listPaths("head");
-    if (inventory.some(path => code.test(path) && !excluded.test(path) && sensitive.test(path))) {
+    if (inventory.some(path => code.test(path) && !excluded.test(path) && (containsSensitiveText(path) || privateReviewPath(path)))) {
       sourceGap = true;
       limitations.add("Some source paths were withheld by the sensitive-content filter.");
     }
-    const head = new Set(inventory.filter(path => code.test(path) && !excluded.test(path) && !sensitive.test(path)));
+    const head = new Set(inventory.filter(path => code.test(path) && !excluded.test(path) && !containsSensitiveText(path) && !privateReviewPath(path)));
     const seeds = files.filter(file => file.changed);
     const candidates = [...head].filter(path => !changedPaths.has(path) && !sql.test(path));
     if (seeds.length && candidates.length && (remaining <= 0 || files.length >= 24)) {

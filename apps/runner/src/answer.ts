@@ -7,6 +7,7 @@ import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { collectHistory, historicalQuestion, historyPath, payloadWithHistory, type HistoryExcerpt } from "./history-context.ts";
 import {answerDependency, dependencyQuestion} from "./dependency-answer.ts";
 import {summarizeSourceChanges} from "./source-summary.ts";
+import {privateIdentifierText,privateReviewPath} from "./summary-privacy.ts";
 
 const stop = new Set("what where when why how who does do did is are was were has have it its in to at as of be by for on the a an and or with that this which file code about from tell me show would could can please function repo repository".split(" "));
 type Excerpt = { path: string; ref: Revision; sha: string; line: number; endLine: number; text: string; score: number };
@@ -17,6 +18,22 @@ function sensitive(text: string) {
   return containsSensitiveText(text)
     || /\b(?:password|passwd|secret|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]{1,}["']/i.test(text)
     || /\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|https?:\/\/[^\s/:@]+:[^\s/@]+@)/i.test(text);
+}
+
+// Check bounded fragments together as well as alone. A credential can span
+// separate source excerpts or the answer and a cited excerpt.
+function sensitiveParts(parts: readonly string[]): boolean {
+  if (parts.length > 48) return true;
+  if (parts.some(sensitive) || sensitive(parts.join("")) || sensitive(parts.join("\n"))) return true;
+  for (let i = 0; i < parts.length; i++) {
+    let contiguous = "";
+    for (let j = i; j < parts.length; j++) {
+      contiguous += parts[j]!;
+      if (sensitive(contiguous)) return true;
+      if (i !== j && (sensitive(parts[i]! + parts[j]!) || sensitive(parts[j]! + parts[i]!))) return true;
+    }
+  }
+  return false;
 }
 
 // Source and provider text are displayed literally, including Markdown, mentions and links.
@@ -71,7 +88,7 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
   const heading = "## Perry answer\n\nChanged path entries between merge base " + literal(snapshot.merge_base)
     + " and head " + literal(snapshot.head) + ": " + entries.length + ".\n\nRename sources and destinations count as separate path entries.";
   if (kind === "count" || !entries.length) return heading;
-  const lines: string[] = [];
+  const lines: string[] = [], displayedPaths: string[] = [];
   let withheld = 0, truncated = 0, bytes = Buffer.byteLength(heading);
   for (const change of entries) {
     if (!inventoryPath(change.path) || (change.previousPath !== undefined && !inventoryPath(change.previousPath))) {withheld++; continue;}
@@ -80,8 +97,9 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
     const line = "- " + verb + " " + literal(change.path) + (change.previousPath ? " from " + literal(change.previousPath) : "");
     const size = Buffer.byteLength(line) + 1;
     if (lines.length >= 20 || bytes + size > 5800) {truncated++; continue;}
-    lines.push(line); bytes += size;
+    lines.push(line); displayedPaths.push(change.path, ...(change.previousPath ? [change.previousPath] : [])); bytes += size;
   }
+  if (sensitiveParts(displayedPaths)) return unavailable;
   const omitted = withheld || truncated ? "\n\n" + withheld + " path entries withheld by the privacy filter; " + truncated + " omitted by display limits." : "";
   return heading + (lines.length ? "\n\n" + lines.join("\n") : "") + omitted;
 }
@@ -103,16 +121,17 @@ async function summarizePr(snapshot:Snapshot, policy:RepositoryPolicy | undefine
   signal?.throwIfAborted();
   if (!same()) return invalidInventory;
   let bytes = Buffer.byteLength(inventory), omitted = 0, withheld = 0;
-  const lines:string[] = [];
+  const lines:string[] = [], displayedFacts:string[] = [];
   for (const fact of facts.changes) {
     if (/password|passwd|secret|token|credential|private[-_]?key|authorization/i.test(fact)) {withheld++; continue;}
     const line = "- " + literal(fact);
     if (bytes + Buffer.byteLength(line) > 8500) {omitted++; continue;}
-    lines.push(line); bytes += Buffer.byteLength(line);
+    lines.push(line); displayedFacts.push(fact); bytes += Buffer.byteLength(line);
   }
+  if (displayedFacts.length > 47 || sensitiveParts([inventory, ...displayedFacts])) return invalidInventory;
   return inventory + "\n\nPartial technical summary of supported declaration changes:" + (lines.length ? "\n\n" + lines.join("\n")
     : " No eligible declaration facts were established.") + (omitted ? "\n\nSome technical facts exceeded the display limit." : "")
-    + (withheld ? "\n\nSome technical facts were withheld by the privacy filter." : "")
+    + (withheld || facts.limitations.some(item => /withheld by the privacy filter/i.test(item)) ? "\n\nSome technical facts were withheld by the privacy filter." : "")
     + "\n\nThis is a partial summary. Unsupported files, function bodies, behavior and other changes may be omitted.";
 }
 
@@ -176,12 +195,14 @@ async function comparisonAnswer(snapshot:Snapshot, question:string, model:string
     if (!changed.length || changed.length > 8 || changed.some((line, index) => line !== changed[0]! + index)) return unavailable;
     const first = changed[0]!, end = changed.at(-1)!;
     const oldBlock = oldLines.slice(first, end + 1), newBlock = newLines.slice(first, end + 1);
-    if ([...oldBlock, ...newBlock].some(line => !line.trim() || line.length > 280)
+    if ([...oldBlock, ...newBlock].some(line => !line.trim() || line.length > 280 || privateIdentifierText(line))
       || oldBlock.some(line => newBlock.some(other => line.replace(/\s/g, "") === other.replace(/\s/g, "")))) return unavailable;
     const oldText = oldBlock.join("\n"), newText = newBlock.join("\n");
     if (Buffer.byteLength(oldText) > 1400 || Buffer.byteLength(newText) > 1400) return unavailable;
     const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:first + 1, endLine:end + 1, text:oldText},
       {path:change.path, ref:"head", sha:refs.head, line:first + 1, endLine:end + 1, text:newText}];
+    const parts = [question, ...excerpts.flatMap(item => [item.path, item.text])];
+    if (sensitiveParts(parts)) return unavailable;
     let message = "Pinned source near the first textual difference";
     if (model) {
       const raw = await connect(model)("question", JSON.stringify({question, comparison:true, excerpts,
@@ -191,7 +212,8 @@ async function comparisonAnswer(snapshot:Snapshot, question:string, model:string
       const reply:unknown = JSON.parse(raw);
       if (!reply || typeof reply !== "object" || Array.isArray(reply)) return unavailable;
       const answer = reply as Record<string,unknown>, citations = answer.citations;
-      if (typeof answer.answer !== "string" || !answer.answer.trim() || answer.answer.length > 1000 || sensitive(answer.answer)
+      if (typeof answer.answer !== "string" || !answer.answer.trim() || answer.answer.length > 1000 || sensitive(answer.answer) || privateIdentifierText(answer.answer)
+        || sensitiveParts([...parts, answer.answer])
         || !Array.isArray(citations) || !citations.every(index => index === 0 || index === 1)
         || !citations.includes(0) || !citations.includes(1)
         || (answer.historyCitations !== undefined && (!Array.isArray(answer.historyCitations) || answer.historyCitations.length))) return unavailable;
@@ -212,7 +234,7 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   signal?.throwIfAborted();
   const heading = "## Perry answer\n\nReviewed commit " + literal(snapshot.head) + ".";
   const unable = heading + "\n\nThe available source did not establish an answer. Try a symbol, filename or more specific question.";
-  if (!question.trim() || question.length > 1600 || sensitive(question)) return unable;
+  if (!question.trim() || question.length > 1600 || sensitive(question) || privateIdentifierText(question)) return unable;
   if (/^\s*(?:what changed in (?:this|the) (?:pr|pull request)|(?:please )?summarize (?:this|the) (?:pr|pull request))\s*[?!.]?\s*$/i.test(question)) {
     if (scope === "issue") return "## Perry answer\n\nA pull request change summary is unavailable for an issue. Ask this question on a pull request.";
     return summarizePr(snapshot,policy,signal);
@@ -238,8 +260,13 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     if (!snapshot.listPaths) throw new Error("Repository inventory unavailable.");
     paths = (await snapshot.listPaths("head")).filter(path => questionPath(path, policy) && !containsSensitiveText(path)
       && !(policy && isPlanningPath(path, policy))).map(path => ({path, ref: "head" as Revision}));
-    if (policy) paths.push(...(await snapshot.listPaths("base")).filter(path => isPlanningPath(path, policy)
-      && !containsSensitiveText(path)).map(path => ({path, ref: "base" as Revision})));
+    if (policy) {
+      const plans = (await snapshot.listPaths("base")).filter(path => isPlanningPath(path, policy));
+      if (plans.some(path => privateReviewPath(path) || containsSensitiveText(path))) {
+        contextNotes.push("Some approved planning paths were withheld by the privacy filter.");
+      }
+      paths.push(...plans.filter(path => !privateReviewPath(path) && !containsSensitiveText(path)).map(path => ({path, ref: "base" as Revision})));
+    }
   } catch {
     signal?.throwIfAborted();
     contextNotes.push("Some repository paths could not be listed for the question.");
@@ -281,13 +308,14 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
     const namedFile = terms.includes(path.split("/").at(-1)!.toLowerCase());
     for (const [i, text] of lines.entries()) {
       if (!text.trim() || text.length > 280) continue;
+      if (privateIdentifierText(text)) {note("Some matching source was withheld by the privacy filter."); continue;}
       const words = text.toLowerCase().match(/[a-z0-9_$]+/g) ?? [];
       const score = terms.filter(term => term.includes(".") || term.includes("-")
         ? text.toLowerCase().includes(term) : words.some(word => word === term)).length;
       if ((!score && !namedFile) || (best && score <= best.score)) continue;
       // Include a short continuation so a declaration can cite its return or guard.
       const next = lines[i + 1]?.trim();
-      const continuation = !!next && next.length <= 240 && !/^[}\]);]+$/.test(next);
+      const continuation = !!next && next.length <= 240 && !/^[}\]);]+$/.test(next) && !privateIdentifierText(next);
       best = {
         path, ref, sha: snapshot[ref], line: i + 1, endLine: i + (continuation ? 2 : 1),
         text: continuation ? text.trim() + "\n" + next : text.trim(), score,
@@ -309,9 +337,10 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
       const index = file.text.slice(0, span.start).split(/\r?\n/).length - 1;
       const line = lines[index]!;
       if (!line.trim() || line.length > 280) continue;
+      if (privateIdentifierText(line)) {note("Some matching source was withheld by the privacy filter."); continue;}
       relationLines.add(span.path + ":" + (index + 1));
       const next = lines[index + 1]?.trim();
-      const continuation = !!next && next.length <= 240 && !/^[}\]);]+$/.test(next);
+      const continuation = !!next && next.length <= 240 && !/^[}\]);]+$/.test(next) && !privateIdentifierText(next);
       // Static references retrieve actual use sites through renamed imports.
       // They do not prove that a call executes at runtime.
       const score = /^\s*(?:import|export\s*\{)/.test(line) ? 1 : span.kind === "declaration" ? 3 : 5;
@@ -337,6 +366,9 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
   let contextNote = contextNotes.length ? "\n\n" + [...new Set(contextNotes)].join("\n\n") : "";
   const excerpts = hits.sort((a, b) => b.score - a.score).slice(0, 5);
   if (!excerpts.length && !history?.excerpts.length) return unable + contextNote;
+  const parts = [question, ...excerpts.flatMap(item => [item.path, item.text]),
+    ...(history?.excerpts ?? []).flatMap(item => [item.path, item.text])];
+  if (sensitiveParts(parts)) return unable + "\n\nSome question context was withheld by the privacy filter.";
   const fallback = history?.excerpts.length ? "Matching bounded historical source" : "Matching committed source";
   let message = fallback;
   let selected: (Excerpt | HistoryExcerpt)[] = history?.excerpts.length ? history.excerpts : excerpts;
@@ -353,7 +385,7 @@ export async function answerQuestion(snapshot: Snapshot, question: string, model
       const reply = JSON.parse(raw);
       const historyCitations: unknown = reply?.historyCitations ?? [];
       if (typeof reply?.answer !== "string" || !reply.answer.trim() || reply.answer.length > 1000
-        || sensitive(reply.answer) || !Array.isArray(reply.citations) || !Array.isArray(historyCitations)
+        || sensitive(reply.answer) || privateIdentifierText(reply.answer) || sensitiveParts([...parts, reply.answer]) || !Array.isArray(reply.citations) || !Array.isArray(historyCitations)
         || !reply.citations.length && !historyCitations.length
         || !reply.citations.every((n: unknown) => typeof n === "number" && Number.isInteger(n) && !!excerpts[n])
         || !historyCitations.every((n: unknown) => historical && request.included && typeof n === "number" && Number.isInteger(n) && !!history?.excerpts[n])) return unable + contextNote;

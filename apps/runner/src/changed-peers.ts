@@ -2,6 +2,7 @@ import type {BlobRead, Revision, Snapshot} from "./contracts.ts";
 import type {ContextFile} from "./model-review.ts";
 import {isPlanningPath, type RepositoryPolicy} from "./repository-policy.ts";
 import {schemaMigrationPath, schemaMigrationText} from "./sql-context.ts";
+import {privateIdentifierAssignment} from "./path-privacy.ts";
 
 export type ChangedPeerProof = Readonly<object>;
 type Change = Snapshot["changes"][number];
@@ -95,7 +96,7 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
     const changed = sources.filter(file => file.changed);
     const selected = new Set(changed.map(file => file.path));
     if (!selected.size || selected.size > 6 || sources.some(file => typeof file.path !== "string" || !file.path
-      || typeof file.text !== "string" || sensitive.test(file.path) || sensitive.test(file.text)
+      || typeof file.text !== "string" || sensitive.test(file.path) || sensitive.test(file.text) || privateIdentifierAssignment(file.text)
       || typeof file.changed !== "boolean" || !["head", "merge_base", "base"].includes(file.ref)
       || file.sha !== (file.ref === "head" ? snapshot.head : file.ref === "merge_base" ? snapshot.merge_base : snapshot.base))
       || changed.some(file => !safePath(file.path) || !changes.some(change => change.path === file.path)
@@ -120,7 +121,7 @@ export async function collectChangedPeers(snapshot:Snapshot, context:ContextFile
     for (const change of changes) {
       const before = await read("merge_base", change.path), after = await read("head", change.path);
       const validText = (blob:BlobRead) => blob.kind === "text" && Buffer.byteLength(blob.text) <= 12 * 1024
-        && !sensitive.test(blob.text) && (!/\.sql$/i.test(change.path) || schemaMigrationText(blob.text))
+        && !sensitive.test(blob.text) && !privateIdentifierAssignment(blob.text) && (!/\.sql$/i.test(change.path) || schemaMigrationText(blob.text))
         && (!/(?:^|\/)package(?:-lock)?\.json$/.test(change.path)
           || safeManifest(blob.text, /(?:^|\/)package-lock\.json$/.test(change.path)));
       if (change.status === "added" ? before.kind !== "missing" || !validText(after)
