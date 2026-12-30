@@ -4,6 +4,7 @@ import type { Snapshot } from "./contracts.ts";
 import { nodeImage } from "./test-evidence.ts";
 import { runSourceSetCheck, type SandboxResult } from "./sandbox.ts";
 import { validateSourceSet, type SourceSetCheck } from "./source-set.ts";
+import { privateReviewPath } from "./summary-privacy.ts";
 
 export async function collectSourceSetEvidence(snapshot: Snapshot, testPath: string, sourcePaths: readonly string[],
   run = runSourceSetCheck, signal?: AbortSignal): Promise<{notes: string[]; checks: CheckEvidence[]}> {
@@ -11,6 +12,9 @@ export async function collectSourceSetEvidence(snapshot: Snapshot, testPath: str
   const invalid = "Select one .test.mjs and at most seven distinct source .mjs paths for the isolated source-set check.";
   if (!Array.isArray(sourcePaths) || sourcePaths.length > 7 || sourcePaths.some(path => typeof path !== "string")) {
     return {notes: [invalid], checks: []};
+  }
+  if (privateReviewPath(testPath) || sourcePaths.some(privateReviewPath)) {
+    return {notes:["The selected runtime paths were withheld by the privacy filter."], checks:[]};
   }
   const selected = validateSourceSet({testPath, files: [testPath, ...sourcePaths].map(path => ({path, source: ""}))});
   if (!selected.ok) return {notes: [invalid], checks: []};

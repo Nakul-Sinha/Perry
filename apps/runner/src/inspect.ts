@@ -1,5 +1,6 @@
 import type { BlobRead, Finding, Inspection, Snapshot } from "./contracts.ts";
 import { containsSensitiveText } from "./model-context.ts";
+import { privateReviewPath, privateSummaryIdentifier } from "./summary-privacy.ts";
 
 // Bound the work per review before admitting more manifests or script checks.
 const manifestBudget = 32;
@@ -88,7 +89,8 @@ function inspectScripts(
   const findings = new Map<string, Finding>();
   for (const [caller, script] of Object.entries(after)) {
     const target = targetOf(script);
-    if (!target || implicitScripts.has(target) || Object.hasOwn(after, target) || !simpleName.test(caller)) continue;
+    if (!target || implicitScripts.has(target) || Object.hasOwn(after, target) || !simpleName.test(caller)
+      || privateSummaryIdentifier(caller) || privateSummaryIdentifier(target)) continue;
     if (after[`pre${caller}`]) continue; // A pre-hook can change the manifest before npm runs again.
     const prior = before[caller];
     if (typeof prior === "string" && priorRun.exec(prior)?.[2] === target && typeof before[target] !== "string") continue;
@@ -114,7 +116,7 @@ function describeScripts(path: string, before: Record<string, unknown>, after: R
   const details: string[] = [];
   for (const [label, names] of [["added", added], ["removed", removed], ["updated", updated]] as const) {
     if (!names.length) continue;
-    const list = names.length <= 3 && names.every(name => simpleName.test(name)) ? names.join(", ") : `${names.length} scripts`;
+    const list = names.length <= 3 && names.every(name => simpleName.test(name) && !privateSummaryIdentifier(name)) ? names.join(", ") : `${names.length} scripts`;
     details.push(`${label} ${list}`);
   }
   return details.length ? `Changed npm scripts in ${path} (${details.join(", ")}).` : undefined;
@@ -124,6 +126,7 @@ const verbs = { added: "Added", modified: "Modified", deleted: "Deleted", type_c
 
 function describeDependencies(path: string, before: Record<string, unknown>, after: Record<string, unknown>): string | undefined {
   const changes: string[] = [];
+  let withheld = 0;
   const groups = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
   // Custom URLs, local paths and arbitrary tags can contain private material.
   // Only ordinary numeric versions are reproduced in the public summary.
@@ -134,8 +137,10 @@ function describeDependencies(path: string, before: Record<string, unknown>, aft
     const current = after[group] === undefined ? {} : after[group];
     if (!record(old) || !record(current)) continue;
     for (const name of [...new Set([...Object.keys(old), ...Object.keys(current)])].sort()) {
+      if (old[name] === current[name]) continue;
+      if (privateSummaryIdentifier(name)) {withheld++; continue;}
       if (name.length > 128 || !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)
-        || containsSensitiveText(name) || old[name] === current[name]) continue;
+        || containsSensitiveText(name)) continue;
       if ((Object.hasOwn(old, name) && typeof old[name] !== "string") || (Object.hasOwn(current, name) && typeof current[name] !== "string")) continue;
       const label = group + " " + name;
       if (!Object.hasOwn(old, name)) changes.push("added " + label + " at " + spec(current[name]));
@@ -144,9 +149,10 @@ function describeDependencies(path: string, before: Record<string, unknown>, aft
       else changes.push("changed " + label + " from " + spec(old[name]) + " to " + spec(current[name]));
     }
   }
-  if (!changes.length) return;
+  if (!changes.length && !withheld) return;
   const selected = changes.slice(0, 3);
   if (changes.length > selected.length) selected.push((changes.length - selected.length) + " additional dependency changes");
+  if (withheld) selected.push(`${withheld} dependency names withheld by the privacy filter`);
   return "Changed package requirements in " + path + " (" + selected.join("; ") + ").";
 }
 
@@ -179,9 +185,13 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
   let manifestCount = 0;
   const configs = new Map<string, boolean>();
   for (const { path, status, previousPath, copied } of snapshot.changes) {
-    let summary = previousPath ? `${copied ? "Copied" : "Moved"} ${previousPath} to ${path}.` : `${verbs[status]} ${path}.`;
+    const privatePath = privateReviewPath(path) || (previousPath !== undefined && privateReviewPath(previousPath));
+    let summary = privatePath ? "Changed one path withheld by the privacy filter."
+      : previousPath ? `${copied ? "Copied" : "Moved"} ${previousPath} to ${path}.` : `${verbs[status]} ${path}.`;
     let gap: string | undefined;
-    if (path.split("/").at(-1) !== "package.json") {
+    if (privatePath) {
+      gap = "A changed path was withheld by the privacy filter.";
+    } else if (path.split("/").at(-1) !== "package.json") {
       gap = "Outside the package manifest checks.";
     } else if (status === "deleted") {
       gap = "Impact of removing this package was not assessed.";
@@ -220,6 +230,18 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection> {
           gap = "Custom or unavailable npm configuration prevents verification under default script settings.";
         } else {
           result.findings.push(...candidates);
+        }
+        const scriptNames = [...Object.keys(base.scripts), ...Object.keys(head.scripts),
+          ...Object.values(head.scripts).map(targetOf).filter((name):name is string => name !== undefined)];
+        const dependencyNames = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap(group => {
+          const before = (base.data as Record<string,unknown>)[group], after = head.data[group];
+          return [before,after].flatMap(value => record(value) ? Object.keys(value) : []);
+        });
+        if ([...scriptNames,...dependencyNames].some(privateSummaryIdentifier)) {
+          gap = (gap ? gap + " " : "") + "Some package identifiers were withheld by the privacy filter.";
+          if (!result.limitations.includes("Some package identifiers were withheld by the privacy filter.")) {
+            result.limitations.push("Some package identifiers were withheld by the privacy filter.");
+          }
         }
         const details = [status === "modified" ? describeScripts(path, base.scripts, head.scripts) : undefined,
           describeDependencies(path, base.data, head.data)].filter(Boolean);

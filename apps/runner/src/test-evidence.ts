@@ -1,5 +1,6 @@
 import type { Snapshot } from "./contracts.ts";
 import { runSandboxCheck, safeModulePath, type SandboxResult } from "./sandbox.ts";
+import { privateReviewPath } from "./summary-privacy.ts";
 
 export const nodeImage = "docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5";
 
@@ -17,6 +18,9 @@ export interface TestEvidenceCheck {
 
 export async function collectTestEvidence(snapshot: Snapshot, path: string, run = runSandboxCheck, modulePath?: string, signal?: AbortSignal): Promise<{notes: string[]; checks: TestEvidenceCheck[]}> {
   signal?.throwIfAborted();
+  if (privateReviewPath(path) || (modulePath !== undefined && privateReviewPath(modulePath))) {
+    return {notes:["The selected runtime paths were withheld by the privacy filter."], checks:[]};
+  }
   if (!path.endsWith(".test.mjs")) return {notes: ["Select a self-contained .test.mjs file for the runtime check."], checks: []};
   if (modulePath && (!safeModulePath(path) || !safeModulePath(modulePath) || path === modulePath)) {
     return {notes: ["The selected test and source module must be distinct repository-relative ES module paths."], checks: []};

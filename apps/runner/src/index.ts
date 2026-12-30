@@ -21,6 +21,7 @@ import { runRemote } from "./remote-runner.ts";
 import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { policyNotices, readRepositoryPolicy, startPolicyDeadline } from "./repository-policy.ts";
 import { ProviderUsage } from "./provider-usage.ts";
+import { privateReviewPath } from "./summary-privacy.ts";
 
 const usage = [
   "Usage: pnpm review:local --repo <checkout-root> --base <full-commit-id> --head <full-commit-id>",
@@ -96,6 +97,12 @@ async function run(args: string[]) {
   try {
     stopped.signal.throwIfAborted();
     const acquired = await openSnapshot(options.repo, options.base, options.head, stopped.signal);
+    if (args[0] === "review") {
+      const withheld = acquired.changes.filter(change => privateReviewPath(change.path)
+        || (change.previousPath !== undefined && privateReviewPath(change.previousPath))).length;
+      if (withheld) throw new Error("The review withheld " + withheld + " changed path " + (withheld === 1 ? "entry" : "entries")
+        + " under the privacy filter. No source assessment was published.");
+    }
     if (args[0] === "review" && (!snapshotSchema.safeParse({base: acquired.base, head: acquired.head, merge_base: acquired.merge_base, changes: acquired.changes}).success
       || new Set(acquired.changes.map(change => change.path)).size !== acquired.changes.length)) {
       throw new AssessmentError("Source acquisition exceeded the supported assessment inventory limits.");

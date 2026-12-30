@@ -1,4 +1,5 @@
 import type { Snapshot } from "./contracts.ts";
+import {credentialPath,privateIdentifierAssignment,privateIdentifierText} from "./path-privacy.ts";
 
 export interface HistoryExcerpt {ref: "history"; sha: string; parent: string; changeSha: string; side: "before" | "after"; path: string; line: number; endLine: number; text: string}
 export interface HistoryContext {anchor: string; excerpts: HistoryExcerpt[]; limitations: string[]}
@@ -10,14 +11,14 @@ const sourceBudget = "Some historical source was omitted by the whole-line or 8 
 const excluded = /(?:^|\/)(?:\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/|generated\/|evals?\/|evaluation\/|fixtures?\/)|(?:^|[\/._-])(?:credentials?|secrets?|private[-_]?key)(?:[\/._-]|$)/i;
 
 export function historySensitive(text: string): boolean {
-  return /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/i.test(text)
+  return privateIdentifierAssignment(text) || /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b/i.test(text)
     || /\b(?:password|passwd|secret|token|(?:api|access|auth|private)[-_]?(?:key|token)|client[-_]?secret)["']?\s*[:=]\s*["'][^"'\r\n]+["']/i.test(text)
     || /\b(?:authorization\s*:\s*(?:basic|bearer)\s+[^\s"']+|[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@)/i.test(text);
 }
 export function historyPath(path: string): boolean {
   return typeof path === "string" && path.length > 0 && path.length <= 4096 && /\.(?:[cm]?[jt]s|[jt]sx|py|go|rs)$/i.test(path)
     && !/[\\:\x00-\x1f\x7f\uD800-\uDFFF]/u.test(path) && !path.startsWith("/")
-    && path.split("/").every(part => part !== "" && part !== "." && part !== "..") && !excluded.test(path) && !historySensitive(path);
+    && path.split("/").every(part => part !== "" && part !== "." && part !== "..") && !excluded.test(path) && !historySensitive(path) && !credentialPath(path);
 }
 export function historicalQuestion(question: string): boolean {
   // Filenames and symbols named history or previous do not establish temporal intent.
@@ -86,6 +87,7 @@ export async function collectHistory(snapshot: Snapshot, paths: readonly string[
         }
         const item = excerpt(side.blob.text, side.other.kind === "text" ? side.other.text : undefined,
           {sha: side.sha, path: change.path, parent: change.parent, changeSha: change.sha, side: side.side});
+        if (item && privateIdentifierText(item.text)) {gap("Some historical source was withheld by the privacy filter."); continue;}
         if (!item || item.line !== 1 || item.text !== side.blob.text.replace(/\r\n/g, "\n").replace(/\n$/, "")) gap(sourceBudget);
         if (!item) continue;
         const next = [...result.excerpts, item];
@@ -109,7 +111,7 @@ export function payloadWithHistory(base: Record<string, unknown>, history?: Hist
   if (!sha.test(history.anchor) || !Array.isArray(history.excerpts) || history.excerpts.length > 4 || history.excerpts.some(item => !item
     || item.ref !== "history" || !sha.test(item.sha) || !sha.test(item.parent) || !sha.test(item.changeSha) || item.parent === item.changeSha
     || !["before", "after"].includes(item.side) || item.sha !== (item.side === "before" ? item.parent : item.changeSha)
-    || !historyPath(item.path) || typeof item.text !== "string" || !item.text.trim() || historySensitive(item.text)
+    || !historyPath(item.path) || typeof item.text !== "string" || !item.text.trim() || historySensitive(item.text) || privateIdentifierText(item.text)
     || !Number.isSafeInteger(item.line) || item.line < 1 || !Number.isSafeInteger(item.endLine) || item.endLine < item.line
     || item.endLine - item.line + 1 !== item.text.split("\n").length || Buffer.byteLength(item.text) > 1400)) {
     return {payload: plain, limitations: ["Optional history was withheld because its bounded source metadata was invalid."], included: false};

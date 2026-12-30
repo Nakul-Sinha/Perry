@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { BlobRead, Revision, Snapshot, SnapshotHistory } from "./contracts.ts";
+import {credentialPath} from "./path-privacy.ts";
 
 const execute = promisify(execFile);
 const maxBytes = 1024 * 1024;
@@ -148,7 +149,7 @@ export async function openSnapshot(repo: string, base: string, head: string, sig
     const result: SnapshotHistory = {anchor: mergeBase, changes: [], limitations: []};
     const selected = [...new Set(paths.slice(0, 4).filter(path => {
       const allowed = typeof path === "string" && path.length <= 4096 && safePath(path)
-        && /\.(?:[cm]?[jt]s|[jt]sx|py|go|rs)$/i.test(path) && !historyExcluded.test(path) && !historySensitive.test(path);
+        && /\.(?:[cm]?[jt]s|[jt]sx|py|go|rs)$/i.test(path) && !historyExcluded.test(path) && !historySensitive.test(path) && !credentialPath(path);
       if (!allowed) limitations.add("Some requested historical paths are unsupported or withheld.");
       return allowed;
     }))];

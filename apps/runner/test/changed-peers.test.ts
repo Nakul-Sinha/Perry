@@ -23,6 +23,19 @@ function fixture() {
   return {snapshot, before, after, context};
 }
 
+test("compound sensitive assignments prevent peer evidence publication",async()=>{
+  for (const secret of ['const customerPassword = "synthetic-private-value";',
+    'const customerPassword: string = "synthetic-private-value";', 'const customerPassword = `synthetic-private-value`;',
+    'const customerPassword =\n`synthetic-private-value\nmore`;', 'customerPassword = """synthetic-private-value\nmore"""']) {
+    const f=fixture();const path=secret.startsWith("customerPassword") ? "edited.py" : "edited.ts";
+    f.snapshot.changes[1]!.path=path;f.before[path]="old";f.after[path]=secret;
+    const result=await collectChangedPeers(f.snapshot,f.context);
+    assert.equal(result.proof,undefined);assert.doesNotMatch(JSON.stringify(result),/synthetic-private-value/);
+  }
+  const f=fixture();f.after["edited.ts"]='const subtotal: string = `available`;';
+  assert.ok((await collectChangedPeers(f.snapshot,f.context)).proof);
+});
+
 test("captures pinned modified, added and deleted peers in an opaque bound token", async () => {
   const f = fixture();
   const result = await collectChangedPeers(f.snapshot, f.context);

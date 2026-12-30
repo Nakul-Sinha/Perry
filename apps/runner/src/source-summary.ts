@@ -2,6 +2,7 @@ import { parse } from "acorn";
 import type { Snapshot } from "./contracts.ts";
 import { containsSensitiveText } from "./model-context.ts";
 import { historySensitive } from "./history-context.ts";
+import { privateReviewPath, privateSummaryIdentifier } from "./summary-privacy.ts";
 import {checkTypeScriptDeclarations, type SyntaxFile} from "./typescript-syntax.ts";
 
 type Signature = {async: boolean; parameters: number};
@@ -17,7 +18,7 @@ const sensitive = (text: string) => containsSensitiveText(text) || historySensit
 
 function supportedPath(path: string): boolean {
   return path.length > 0 && path.length <= 4096 && (path.endsWith(".mjs") || path.endsWith(".js") || /(?<!\.d)\.tsx?$/.test(path)) && !path.startsWith("/") && !excluded.test(path)
-    && !/[\\:\x00-\x1f\x7f\p{Cf}\u2028\u2029]/u.test(path) && !sensitive(path)
+    && !/[\\:\x00-\x1f\x7f\p{Cf}\u2028\u2029]/u.test(path) && !sensitive(path) && !privateReviewPath(path)
     && path.split("/").every(part => part !== "" && part !== "." && part !== "..");
 }
 
@@ -101,6 +102,7 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
   signal?.throwIfAborted();
   const changes: string[] = [];
   const limitations = new Set<string>();
+  let withheld = 0;
   let remaining = 512 * 1024;
   const identity={base:snapshot.base,head:snapshot.head,mergeBase:snapshot.merge_base,read:snapshot.read};
   const inventory=snapshot.changes.map(change=>({...change}));
@@ -112,7 +114,7 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
   const tsFiles:SyntaxFile[] = [], tsPaths:string[] = [];
   if (snapshot.changes.length > 24) limitations.add(budget);
   const emit = (fact: string) => {
-    if (sensitive(fact)) {limitations.add(unavailable); return;}
+    if (sensitive(fact) || privateSummaryIdentifier(fact)) {withheld++; return;}
     if (changes.length < 6) changes.push(fact);
     else limitations.add("Source summaries omitted additional facts after the six-fact limit.");
   };
@@ -183,8 +185,9 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
       for (const current of after.declarations) {
         const prior=old.get(current.name);
         if (!prior) continue;
-        if (sensitive(current.name) || /password|passwd|secret|token|credential|private[-_]?key|authorization/i.test(current.name)) {
-          limitations.add(unavailable); continue;
+        if (sensitive(current.name) || privateSummaryIdentifier(current.name)) {
+          if (prior.async !== current.async || prior.parameters !== current.parameters) withheld++;
+          continue;
         }
         const label="Changed declaration of "+current.name+" in "+path;
         if (prior.async !== current.async) emit(label+" from "+(prior.async ? "async to sync." : "sync to async."));
@@ -192,5 +195,6 @@ export async function summarizeSourceChanges(snapshot: Snapshot, signal?: AbortS
       }
     }
   }
+  if (withheld) limitations.add(withheld + " technical declaration facts were withheld by the privacy filter.");
   return {changes, limitations: [...limitations]};
 }
