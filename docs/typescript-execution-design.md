@@ -25,3 +25,9 @@ Unsupported or uncertain syntax, missing imports, cancellation, unavailable engi
 ## Required verification
 
 The synthetic probe runs in Linux sandbox CI against the exact current image. Before exposing a profile, add real pinned Git and Linux container cases for a passing baseline and failing head, clean controls, missing and changed sources, type-stripping failures, path and import escapes, dynamic loaders, secrets, network isolation, timeouts, cancellation after startup and disposal. Check schema and protocol round trips, stale or mismatched evidence, owner-only selection, privacy filters and Windows unavailable behavior. Live WSL setup and owner acceptance remain separate from automated Linux CI.
+
+## Isolated source collection
+
+An unconnected collector accepts one selected `.test.mts` and up to seven additional `.mts` paths, then reads the same selected paths separately from the pinned merge base and head. It relies on the snapshot's regular, bounded UTF-8 Git blob reads, rejects private and unsupported paths, and returns complete per-revision byte counts and SHA-256 digests or an unavailable result with no partial files or manifest. Dirty working-tree files and Git replacements do not supply these inputs. Collection neither validates TypeScript syntax nor authorizes execution, and it has no production entry point.
+
+The collector checks cancellation before and after each read. Its signal is not forwarded through the snapshot read interface, so cancellation can wait for an in-flight read to settle. The Git snapshot uses up to two subprocess calls per blob, each with a ten-second timeout. Pass the same signal when opening the snapshot to allow its Git subprocesses to observe cancellation directly. Do not log source files or include their contents in diagnostics.
