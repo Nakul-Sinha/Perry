@@ -150,7 +150,7 @@ function comparisonQuestion(question:string, scope:"issue" | "comparison"): bool
 
 async function comparisonAnswer(snapshot:Snapshot, question:string, model:string | undefined, connect:typeof anthropicBackend,
   policy:RepositoryPolicy | undefined, signal:AbortSignal | undefined, scope:"issue" | "comparison"):Promise<string> {
-  const unavailable = "## Perry answer\n\nThe requested PR comparison could not be established. This comparison supports one named, modified source file with one contiguous block of up to eight changed nonblank lines and equal line counts; broader or multipart changes are unavailable.";
+  const unavailable = "## Perry answer\n\nThe requested PR comparison could not be established. This comparison supports one named, modified source file with one contiguous block of up to eight changed nonblank lines; pure additions and removals also need a unique unchanged adjacent line. Broader or multipart changes are unavailable.";
   if (scope === "issue") return "## Perry answer\n\nA pull request comparison is unavailable for an issue. Ask this question on a pull request.";
   if (/\b(?:why|intent|intention|purpose|impact|consequence|effect|affect|cause|reason|safe|security|performance)\b/i.test(question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file"))) return unavailable;
   const wording = question.replace(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs)\b/gi, "file");
@@ -189,18 +189,44 @@ async function comparisonAnswer(snapshot:Snapshot, question:string, model:string
     if (newLines.at(-1) === "") newLines.pop();
     if (before.text === after.text) return "## Perry answer\n\nThe pinned file has no textual differences between merge base "
       + literal(refs.merge_base) + " and head " + literal(refs.head) + ": " + literal(change.path) + ".";
-    if (!oldLines.length || oldLines.length !== newLines.length || before.text.endsWith("\n") !== after.text.endsWith("\n")
-      || JSON.stringify(before.text.match(/\r?\n/g) ?? []) !== JSON.stringify(after.text.match(/\r?\n/g) ?? [])) return unavailable;
-    const changed = oldLines.flatMap((line, index) => line === newLines[index] ? [] : [index]);
-    if (!changed.length || changed.length > 8 || changed.some((line, index) => line !== changed[0]! + index)) return unavailable;
-    const first = changed[0]!, end = changed.at(-1)!;
-    const oldBlock = oldLines.slice(first, end + 1), newBlock = newLines.slice(first, end + 1);
-    if ([...oldBlock, ...newBlock].some(line => !line.trim() || line.length > 280 || privateIdentifierText(line))
-      || oldBlock.some(line => newBlock.some(other => line.replace(/\s/g, "") === other.replace(/\s/g, "")))) return unavailable;
+    if (!oldLines.length || !newLines.length || before.text.endsWith("\n") !== after.text.endsWith("\n")) return unavailable;
+    const oldEndings = before.text.match(/\r?\n/g) ?? [], newEndings = after.text.match(/\r?\n/g) ?? [];
+    let oldStart:number, newStart:number, oldBlock:string[], newBlock:string[];
+    if (oldLines.length === newLines.length) {
+      if (JSON.stringify(oldEndings) !== JSON.stringify(newEndings)) return unavailable;
+      const changed = oldLines.flatMap((line, index) => line === newLines[index] ? [] : [index]);
+      if (!changed.length || changed.length > 8 || changed.some((line, index) => line !== changed[0]! + index)) return unavailable;
+      oldStart = newStart = changed[0]!;
+      const end = changed.at(-1)!;
+      oldBlock = oldLines.slice(oldStart,end + 1); newBlock = newLines.slice(newStart,end + 1);
+      if (oldBlock.some(line => newBlock.some(other => line.replace(/\s/g, "") === other.replace(/\s/g, "")))) return unavailable;
+    } else {
+      if (new Set([...oldEndings,...newEndings]).size > 1) return unavailable;
+      let prefix = 0, suffix = 0;
+      while (prefix < Math.min(oldLines.length,newLines.length) && oldLines[prefix] === newLines[prefix]) prefix++;
+      while (suffix < Math.min(oldLines.length,newLines.length) - prefix
+        && oldLines[oldLines.length - suffix - 1] === newLines[newLines.length - suffix - 1]) suffix++;
+      const removed = oldLines.slice(prefix,oldLines.length - suffix), added = newLines.slice(prefix,newLines.length - suffix);
+      // Only pure insertion or deletion is supported; a replacement combined
+      // with a length change has no single unambiguous textual witness here.
+      if (!!removed.length === !!added.length || Math.max(removed.length,added.length) > 8 || (!prefix && !suffix)) return unavailable;
+      const changed = removed.length ? removed : added;
+      const other = removed.length ? newLines : oldLines;
+      const changedSide = removed.length ? oldLines : newLines;
+      const normalized = (line:string) => line.replace(/\s/g, "");
+      if (changed.some(line => other.some(candidate => normalized(candidate) === normalized(line))
+        || changedSide.filter(candidate => normalized(candidate) === normalized(line)).length !== 1)) return unavailable;
+      const anchor = prefix ? oldLines[prefix - 1]! : oldLines[oldLines.length - suffix]!;
+      if ([oldLines,newLines].some(lines => lines.filter(line => line === anchor).length !== 1)) return unavailable;
+      oldStart = newStart = prefix ? prefix - 1 : 0;
+      oldBlock = prefix ? [anchor,...removed] : [...removed,anchor];
+      newBlock = prefix ? [anchor,...added] : [...added,anchor];
+    }
+    if ([...oldBlock, ...newBlock].some(line => !line.trim() || line.length > 280 || privateIdentifierText(line))) return unavailable;
     const oldText = oldBlock.join("\n"), newText = newBlock.join("\n");
     if (Buffer.byteLength(oldText) > 1400 || Buffer.byteLength(newText) > 1400) return unavailable;
-    const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:first + 1, endLine:end + 1, text:oldText},
-      {path:change.path, ref:"head", sha:refs.head, line:first + 1, endLine:end + 1, text:newText}];
+    const excerpts = [{path:change.path, ref:"merge_base", sha:refs.merge_base, line:oldStart + 1, endLine:oldStart + oldBlock.length, text:oldText},
+      {path:change.path, ref:"head", sha:refs.head, line:newStart + 1, endLine:newStart + newBlock.length, text:newText}];
     const parts = [question, ...excerpts.flatMap(item => [item.path, item.text])];
     if (sensitiveParts(parts)) return unavailable;
     let message = "Pinned source near the first textual difference";
