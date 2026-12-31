@@ -27,6 +27,33 @@ test("returns every declared dependency group at the pinned head without a model
   assert.ok(issue.includes(head)); assert.ok(issue.includes("^18.2.0"));
 });
 
+test("returns common short ranges and workspace declarations literally", async () => {
+  for (const value of ["^18", "~18.2", "18", "18.2", "*", "latest", "workspace:*", "workspace:^", "workspace:~"]) {
+    const answer = await answerQuestion(fixture(JSON.stringify({dependencies:{react:value}})).snapshot,question,"fixture",noModel);
+    assert.ok(answer.includes("` " + value + " `"), value);
+    assert.match(answer,/declared specifications, not installed or resolved versions/i);
+  }
+});
+
+test("unsupported aliases, locations and markup stay unavailable without a provider call", async () => {
+  for (const value of ["npm:@scope/react@1.0.0", "git+https://example.invalid/private.git", "workspace:@everyone",
+    "latest`@everyone", "latest\n@everyone", "latest\n", "latest\r", "latest\u2028", "1-alpha", "1.2-beta"]) {
+    let calls = 0;
+    const connect = () => {calls++; throw new Error("unexpected provider call");};
+    const answer = await answerQuestion(fixture(JSON.stringify({dependencies:{react:value}})).snapshot,question,"fixture",connect);
+    assert.match(answer,/could not be established/);
+    assert.ok(!answer.includes(value));
+    assert.doesNotMatch(answer,/@everyone|example\.invalid/);
+    assert.equal(calls, 0);
+  }
+  const control = await answerQuestion(fixture('{"dependencies":{"react":"^18.2"}}').snapshot,question,"fixture",noModel);
+  assert.ok(control.includes("^18.2"));
+  const prerelease = await answerQuestion(fixture('{"dependencies":{"react":"1.2.3-beta.1"}}').snapshot,question,"fixture",noModel);
+  assert.ok(prerelease.includes("1.2.3-beta.1"));
+  const tag = await answerQuestion(fixture('{"dependencies":{"react":"latest"}}').snapshot,question,"fixture",noModel);
+  assert.ok(tag.includes("` latest `"));
+});
+
 test("scoped package and explicit workspace paths preserve exact identity", async () => {
   const f=fixture('{"dependencies":{"@scope/name":"~1.2.3"}}',["other/package.json","apps/web/package.json"]);
   const answer=await answerQuestion(f.snapshot,"What version of @scope/name is listed in apps/web/package.json?","fixture",noModel);
@@ -47,7 +74,8 @@ test("missing dependency is distinct from installed dependency", async () => {
 });
 
 test("unsafe, ambiguous and malformed manifests fail closed without exposing private content", async () => {
-  for (const text of ['{"dependencies":{"react":"file:../private"}}', '{"dependencies":{"react":"https://user:password@private.example/x"}}',
+  for (const text of ['{"dependencies":{"react":"file:../private"}}', '{"dependencies":{"react":"workspace:../private"}}',
+    '{"dependencies":{"react":"latest-private-secret"}}', '{"dependencies":{"react":"https://user:password@private.example/x"}}',
     '{"dependencies":{"react":"^1.0.0","react":"^2.0.0"}}',
     String.raw`{"dependencies":{"react":"^1.0.0","r\u0065act":"^2.0.0"}}`,
     '{"dependencies":{"react":"1.0.0"},"dependencies":{"react":"2.0.0"}}',
@@ -83,13 +111,13 @@ test("real Git manifest answers use pinned head, not the dirty working tree", t 
   const git=(...args:string[])=>execFileSync("git",["-C",repo,...args],{env,encoding:"utf8",windowsHide:true}).trim();
   git("init","--template=","-q");git("config","user.name","Fixture");git("config","user.email","fixture@example.invalid");
   writeFileSync(join(repo,"package.json"),'{"dependencies":{"react":"1.0.0"}}'); git("add",".");git("commit","-qm","record base");const before=git("rev-parse","HEAD");
-  writeFileSync(join(repo,"package.json"),'{"dependencies":{"react":"2.0.0"}}');git("add",".");git("commit","-qm","record update");const after=git("rev-parse","HEAD");
+  writeFileSync(join(repo,"package.json"),'{"dependencies":{"react":"^18.2"}}');git("add",".");git("commit","-qm","record update");const after=git("rev-parse","HEAD");
   writeFileSync(join(repo,"package.json"),'{"dependencies":{"react":"9.0.0"}}');
   const entry=fileURLToPath(new URL("../src/index.ts",import.meta.url));
   const result=spawnSync(process.execPath,[entry,"ask","--repo",repo,"--base",before,"--head",after,"--question",question,"--json"],
     {env,encoding:"utf8",windowsHide:true,timeout:60000});
   assert.equal(result.status,0,result.stderr);
   const {answer}=JSON.parse(result.stdout);
-  assert.ok(answer.includes("2.0.0") && answer.includes(after));
+  assert.ok(answer.includes("^18.2") && answer.includes(after));
   assert.ok(!answer.includes("9.0.0"));
 });
