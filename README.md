@@ -80,7 +80,7 @@ The [V1 execution plan](docs/v1-execution-plan.md) tracks remaining work and the
 
 The single-repository control pilot accepts direct `@Perry review` comments in an open PR and direct questions in a PR or issue. It verifies signed deliveries and requester access, keeps work in PostgreSQL, fetches pinned source into an owned cache, and publishes two review comments or a separate answer. Without a model, questions return matching committed source excerpts.
 
-Explicit questions such as "Which files changed in this PR?" use the pinned Git change inventory without a model call. Counts describe changed path entries, so a rename has source and destination entries. Sensitive names and oversized lists may be withheld. Issue comments do not have a PR inventory. Paired runners check native Claude login when a job needs the model.
+Explicit questions such as "Which files changed in this PR?" use the pinned Git change inventory without a model call. Counts describe changed path entries, so a rename has source and destination entries. Exact added, modified or deleted file questions use the same pinned inventory; renames and type changes are excluded from those filtered results, and copies count as additions. Sensitive names and oversized lists may be withheld. Issue comments do not have a PR inventory. Paired runners check native Claude login when a job needs the model.
 
 An exact request such as "What changed in this PR?" returns the pinned changed-path inventory and supported declaration facts without a model call. It is a partial summary: unsupported files, function bodies, behavior and other changes may be omitted. This request is unavailable in issues.
 

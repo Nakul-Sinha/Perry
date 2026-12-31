@@ -45,6 +45,43 @@ test("an empty pinned inventory reports zero without asking the model", async ()
   assert.ok(answer.includes(mergeBase));
 });
 
+test("explicit status questions classify pinned entries without confusing renames and copies", async () => {
+  const snapshot = fixture([{path:"added.py",status:"added"}, {path:"copied.py",status:"added",previousPath:"original.py",copied:true},
+    {path:"old.py",status:"deleted"}, {path:"new.py",status:"added",previousPath:"old.py"},
+    {path:"removed.py",status:"deleted"}, {path:"changed.py",status:"modified"}, {path:"link.py",status:"type_changed"}]);
+  for (const [status, wanted, absent, count] of [
+    ["added", ["added.py", "copied.py"], ["new.py", "old.py", "removed.py", "changed.py"], 2],
+    ["deleted", ["removed.py"], ["new.py", "old.py", "added.py", "changed.py"], 1],
+    ["modified", ["changed.py"], ["new.py", "old.py", "removed.py", "added.py"], 1],
+  ] as const) {
+    const result = await answerQuestion(snapshot, `Which files were ${status} in this PR?`, "fixture", noModel);
+    for (const path of wanted) assert.ok(result.includes(path), path);
+    for (const path of absent) assert.ok(!result.includes(path), path);
+    assert.match(result, new RegExp(`: ${count}\\.`));
+    assert.match(result, /Renames and type changes are excluded/);
+    const counted = await answerQuestion(snapshot, `How many files were ${status} in this PR?`, "fixture", noModel);
+    assert.match(counted, new RegExp(`: ${count}\\.`));
+    for (const path of wanted) assert.ok(!counted.includes(path));
+  }
+});
+
+test("filtered inventory retains private-path and malformed-inventory protections", async () => {
+  const privatePath = "secret-credentials.py";
+  const answer = await answerQuestion(fixture([{path:"visible.py",status:"added"},{path:privatePath,status:"added"}]),
+    "Which files were added in this PR?", "fixture", noModel);
+  assert.match(answer, /visible\.py/);
+  assert.ok(!answer.includes(privatePath));
+  assert.match(answer, /1 path entries withheld/);
+  const invalid = await answerQuestion(fixture([{path:"valid.py",status:"added"},{path:"../escape.py",status:"modified"}]),
+    "Which files were added in this PR?", "fixture", noModel);
+  assert.match(invalid, /could not be verified/);
+  const copiedRename = await answerQuestion(fixture([{path:"old.py",status:"deleted"},
+    {path:"new.py",status:"added",previousPath:"old.py"}, {path:"copy.py",status:"added",previousPath:"old.py",copied:true}]),
+    "Which files were added in this PR?", "fixture", noModel);
+  assert.ok(copiedRename.includes("copy.py"));
+  assert.ok(!copiedRename.includes("new.py"));
+});
+
 test("sensitive destination and origin paths are withheld without leaking names", async () => {
   const secret = "ghp_" + "A".repeat(32);
   const snapshot = fixture([{path:"visible.py",status:"modified"}, {path:`${secret}.py`,status:"added"},
@@ -94,6 +131,7 @@ test("invalid or duplicate inventories fail closed instead of inventing an answe
     [{path:".git/config",status:"modified"}],
     [{path:"a.py",status:"modified",previousPath:"old.py"}],
     [{path:"a.py",status:"added",previousPath:"old.py"}],
+    [{path:"old.py",status:"deleted"},{path:"new.py",status:"added",previousPath:"old.py"},{path:"other.py",status:"added",previousPath:"old.py"}],
     [{path:"a.py",status:"added",copied:true}],
   ];
   for (const changes of cases) {
@@ -150,4 +188,10 @@ test("public CLI reports the pinned Git change inventory rather than the dirty t
   assert.doesNotMatch(answer, /dirty\.py/);
   assert.match(answer, /renam/i);
   assert.match(answer, /copied/i);
+  const filtered = spawnSync(process.execPath,[entry,"ask","--repo",repo,"--base",before,"--head",after,"--question","Which files were deleted in this PR?","--json"],
+    {env,encoding:"utf8",windowsHide:true,timeout:60000});
+  assert.equal(filtered.status, 0, filtered.stderr);
+  const deleted = JSON.parse(filtered.stdout).answer as string;
+  assert.ok(deleted.includes("deleted.py"));
+  for (const path of ["old.py","new.py","modified.py","added.py","copy.py","dirty.py"]) assert.ok(!deleted.includes(path), path);
 });
