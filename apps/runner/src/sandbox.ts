@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { safeModulePath, validateSourceSet, type SourceSetCheck } from "./source-set.ts";
+import {validateTypeScriptSourceSet} from "./typescript-source-set.ts";
+import {nodeImage} from "./node-image.ts";
 
 export { safeModulePath } from "./source-set.ts";
 export type { SourceSetCheck } from "./source-set.ts";
@@ -167,6 +169,19 @@ export async function runSourceSetCheck(check: SourceSetCheck, image: string, ti
   if (invalid) return invalid;
   const input = JSON.stringify(selected.files);
   return runContainer(name => sourceSetProfile(name, image, timeoutMs, selected.testPath), input, timeoutMs, signal);
+}
+
+/** Experimental isolated primitive. Admission is repeated here; it is not wired to review jobs. */
+export async function runTypeScriptSourceSetCheck(check: unknown, timeoutMs = 10000, signal?: AbortSignal): Promise<SandboxResult> {
+  signal?.throwIfAborted();
+  const validated = await validateTypeScriptSourceSet(check, signal ? {signal} : {});
+  signal?.throwIfAborted();
+  if (!validated.ok) return unavailable(validated.detail);
+  const selected = validated.value;
+  const source = selected.files.find(file => file.path === selected.testPath)!.source;
+  const invalid = validateCheck(source, nodeImage, timeoutMs);
+  if (invalid) return invalid;
+  return runContainer(name => sourceSetProfile(name, nodeImage, timeoutMs, selected.testPath), JSON.stringify(selected.files), timeoutMs, signal);
 }
 
 async function runContainer(profile: (name: string) => string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<SandboxResult> {

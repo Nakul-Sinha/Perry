@@ -71,3 +71,5 @@ jobs:
         run: node tools/compatibility/source-set-live.ts "$IMAGE"
       - name: Probe isolated TypeScript runtime
         run: node tools/compatibility/typescript-live.ts "$IMAGE"
+      - name: Exercise TypeScript source sets
+        run: node tools/compatibility/typescript-source-set-live.ts "$IMAGE"

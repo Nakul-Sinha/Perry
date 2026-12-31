@@ -2,6 +2,10 @@
 
 The compatibility probe checks fixed synthetic TypeScript against Perry's existing pinned Node image and rootless sandbox. It does not enable repository TypeScript execution. A passing probe establishes only the tested runtime behavior for that image; it does not establish TypeScript type safety or compatibility with a project's build.
 
+A separate execution primitive is available for development tests. It repeats bounded TypeScript admission, uses the fixed Node image and the existing rootless sandbox, and discards test output. It is not wired into reviews, repository policy, evidence or the remote protocol. The runtime strips supported syntax; it does not typecheck. An exit code of one is a failed process, not proof that an assertion failed. Live Linux sandbox CI is required to validate execution, deadlines and disposal.
+
+Production integration remains blocked on a way to surface an unconfirmed container disposal when cancellation occurs. The current cancellation path can mask cleanup failure, and a canceled remote lease cannot submit an ordinary result. This requires a separately designed and tested incident reporting and recovery path.
+
 ## Candidate boundary
 
 A future profile could accept an owner-selected `.test.mts` file and a bounded set of explicitly selected `.mts` files. It would acquire the same paths independently at the merge base and head, validate regular UTF-8 blobs and private paths, and record each input's path, byte count and digest before staging it into a fresh sandbox. Each revision must use its actual pinned files; missing or ambiguous files are unavailable, not successful checks.
