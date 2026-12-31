@@ -1,0 +1,9 @@
+# Sandbox incident journal candidate
+
+This isolated Linux-only primitive is not connected to production execution or cancellation. It records only a random container name before a future caller creates that container. An unresolved entry means disposal is unconfirmed, not that a container exists or that removal failed. A caller may remove a valid entry only after the engine confirms disposal.
+
+The directory must already exist and be owned by the non-root runner user, with no group or other permissions. The primitive rejects a final symlink and uses the opened directory descriptor through procfs. Other processes running as the same user are trusted: they can alter the directory or race operations. The host, procfs, filesystem, user account and all parent path resolution must be trusted. Entries are exclusive, private files. File contents and directory changes are synced before a record is returned; a sync error must prevent container creation.
+
+This is not an admission lock, multi-process fence or complete incident service. The caller must serialize the unresolved check and new admission across compatible processes, report failures independent of canceled jobs and leases, and stop sandbox execution while uncertain entries remain. A process crash before create may leave a marker for a nonexistent container. Corrupt entries are preserved. Scans are bounded and return a placeholder for unrecognized names.
+
+If directory sync fails after a confirmed removal, the caller must treat journal state as uncertain and stop further work. Disk loss, filesystems that do not honor sync, process termination before a record is durable, and same-user interference are outside this primitive's guarantees. Future integration requires a private directory setup and recovery procedure, old-version fencing, Linux filesystem and real Podman tests, and human verification of cleanup and reconciliation.
