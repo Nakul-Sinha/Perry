@@ -45,13 +45,16 @@ function literal(text: string) {
 }
 
 // Only direct, single-purpose inventory requests use Git metadata as the answer.
-function inventoryQuestion(question: string): "list" | "count" | undefined {
+type InventoryRequest = {kind:"list" | "count"; status?:"added" | "modified" | "deleted"};
+function inventoryQuestion(question: string): InventoryRequest | undefined {
   const text = question.trim().toLowerCase().replace(/[?!]+$/, "").replace(/\s+/g, " ");
   const scope = "(?: (?:in|on|by|for) (?:this|the) (?:pr|pull request|change))?";
-  if (new RegExp("^how many files (?:(?:were|are|have been) )?changed" + scope + "$").test(text)) return "count";
+  const filtered = new RegExp("^(?:(which|what)|how many) files (?:(?:were|are|have been) )(added|modified|deleted)" + scope + "$").exec(text);
+  if (filtered) return {kind:filtered[1] ? "list" : "count", status:filtered[2] as "added" | "modified" | "deleted"};
+  if (new RegExp("^how many files (?:(?:were|are|have been) )?changed" + scope + "$").test(text)) return {kind:"count"};
   if (new RegExp("^(?:which|what) files (?:(?:were|are|have been) )?changed" + scope + "$").test(text)
     || /^(?:which|what) files did (?:this|the) (?:pr|pull request|change) change$/.test(text)
-    || new RegExp("^(?:please )?(?:list|show)(?: me)? (?:the )?(?:changed files|files (?:that )?(?:(?:were|are) )?changed)" + scope + "$").test(text)) return "list";
+    || new RegExp("^(?:please )?(?:list|show)(?: me)? (?:the )?(?:changed files|files (?:that )?(?:(?:were|are) )?changed)" + scope + "$").test(text)) return {kind:"list"};
 }
 
 function inventoryPathValid(path: unknown): path is string {
@@ -68,7 +71,7 @@ function inventoryPath(path: string): boolean {
 }
 
 const invalidInventory = "## Perry answer\n\nThe pinned changed-path inventory could not be verified.";
-function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
+function inventoryAnswer(snapshot: Snapshot, request: InventoryRequest): string {
   const unavailable = invalidInventory;
   const id = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
   if (!id.test(snapshot.merge_base) || !id.test(snapshot.head) || snapshot.merge_base.length !== snapshot.head.length
@@ -83,14 +86,24 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
       || (change.copied !== undefined && (change.copied !== true || !change.previousPath))) return unavailable;
     seen.add(change.path);
   }
-  for (const change of entries) if (change.previousPath && !change.copied
-    && !entries.some(other => other.path === change.previousPath && other.status === "deleted")) return unavailable;
-  const heading = "## Perry answer\n\nChanged path entries between merge base " + literal(snapshot.merge_base)
-    + " and head " + literal(snapshot.head) + ": " + entries.length + ".\n\nRename sources and destinations count as separate path entries.";
-  if (kind === "count" || !entries.length) return heading;
+  const renameSources = new Set<string>();
+  for (const change of entries) if (change.previousPath && !change.copied) {
+    if (renameSources.has(change.previousPath)
+      || !entries.some(other => other.path === change.previousPath && other.status === "deleted")) return unavailable;
+    renameSources.add(change.previousPath);
+  }
+  const selected = request.status ? entries.filter(change => request.status === "added"
+    ? change.status === "added" && (!change.previousPath || change.copied)
+    : request.status === "deleted" ? change.status === "deleted" && !renameSources.has(change.path)
+      : change.status === "modified") : entries;
+  const heading = "## Perry answer\n\n" + (request.status ? request.status[0]!.toUpperCase() + request.status.slice(1) : "Changed")
+    + " path entries between merge base " + literal(snapshot.merge_base) + " and head " + literal(snapshot.head) + ": " + selected.length
+    + (request.status ? ".\n\nRenames and type changes are excluded; copied destinations count as additions."
+      : ".\n\nRename sources and destinations count as separate path entries.");
+  if (request.kind === "count" || !selected.length) return heading;
   const lines: string[] = [], displayedPaths: string[] = [];
   let withheld = 0, truncated = 0, bytes = Buffer.byteLength(heading);
-  for (const change of entries) {
+  for (const change of selected) {
     if (!inventoryPath(change.path) || (change.previousPath !== undefined && !inventoryPath(change.previousPath))) {withheld++; continue;}
     const verb = change.previousPath ? (change.copied ? "Copied" : "Renamed")
       : ({added:"Added", modified:"Modified", deleted:"Deleted", type_changed:"Type changed"} as const)[change.status];
@@ -106,7 +119,7 @@ function inventoryAnswer(snapshot: Snapshot, kind: "list" | "count"): string {
 
 async function summarizePr(snapshot:Snapshot, policy:RepositoryPolicy | undefined, signal?:AbortSignal): Promise<string> {
   signal?.throwIfAborted();
-  const inventory = inventoryAnswer(snapshot,"list");
+  const inventory = inventoryAnswer(snapshot,{kind:"list"});
   if (inventory === invalidInventory) return inventory;
   const identity = {base:snapshot.base, mergeBase:snapshot.merge_base, head:snapshot.head, read:snapshot.read};
   const changes = snapshot.changes.map(change => ({...change}));
