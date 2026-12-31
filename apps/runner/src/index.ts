@@ -57,6 +57,7 @@ const usage = [
   "Add --module <path.mjs> with --test to include one committed dependency.",
   "Use repeated --source <path.mjs> with --test for a bounded committed source set; do not combine it with --module.",
   "Choose one model route: --anthropic-model <id>, --openai-model <id>, --opencode-chat-model <id> or --claude-cli-model <id>.",
+  "Add --usage with ask --json to include observed model token usage.",
 ].join("\n");
 
 // A local Git object proves which bytes were inspected. It cannot establish
@@ -97,22 +98,28 @@ async function run(args: string[]) {
         test: { type: "string" }, module: {type: "string"}, source: {type: "string", multiple: true}, "anthropic-model": { type: "string" },
         "openai-model": {type: "string"}, "opencode-chat-model": {type: "string"},
         "claude-cli-model": {type: "string"},
-        json: { type: "boolean" }, question: { type: "string" }, "issue-context": {type:"boolean"},
+        json: { type: "boolean" }, usage: {type: "boolean"}, question: { type: "string" }, "issue-context": {type:"boolean"},
       },
     }).values;
     if (!options.repo || !options.base || !options.head) throw new Error();
     if (args[0] === "ask" && !options.question) throw new Error();
+    if (options.usage && (args[0] !== "ask" || !options.json)) throw new Error();
     if (args[0] !== "ask" && options["issue-context"]) throw new Error();
     if ((options.module && !options.test) || (args[0] === "ask" && options.test)) throw new Error();
     if (options.source && (!options.test || options.module || !validateSourceSet({testPath: options.test,
       files: [options.test, ...options.source].map(path => ({path, source: ""}))}).ok)) throw new Error();
-    selection = selectModel(options, stopped.signal, args[0] === "review" ? providerUsage : undefined);
+    selection = selectModel(options, stopped.signal, args[0] === "review" || options.usage ? providerUsage : undefined);
   } catch {
     console.error(usage);
     return 2;
   }
 
   let snapshot: Snapshot | null = null;
+  const questionResult = (answer: string) => {
+    if (!options.usage) return {answer};
+    const observed = providerUsage.snapshot();
+    return {answer, usageVersion: 1, actualModel: observed.actualModel, usage: observed.usage ?? {status: "unavailable"}};
+  };
   let input: ReportInput;
   let checks: CheckEvidence[] = [];
   const shutdown = () => stopped.abort();
@@ -145,7 +152,7 @@ async function run(args: string[]) {
         : "## Perry answer\n\nThe approved repository policy is unavailable. No source or model answer was attempted.";
       if (policyStatus.notes.length) answer += "\n\n" + policyStatus.notes.join("\n\n");
       stopped.signal.throwIfAborted();
-      console.log(options.json ? JSON.stringify({answer}) : answer);
+      console.log(options.json ? JSON.stringify(questionResult(answer)) : answer);
       return 0;
     }
     const modulePaths = snapshot.changes.filter(change => change.path.endsWith(".mjs"));
@@ -254,7 +261,7 @@ async function run(args: string[]) {
     if (args[0] === "ask") {
       const answer = "## Perry answer\n\n" + (stopped.signal.aborted ? "The request was cancelled or reached its approved deadline."
         : error instanceof NativeClaudeUnavailable ? error.message : "The authorized source snapshot was unavailable.");
-      console.log(options.json ? JSON.stringify({answer}) : answer);
+      console.log(options.json ? JSON.stringify(questionResult(answer)) : answer);
       return 1;
     }
     // Diagnostics expose only source acquisition or sanitized native failures.
