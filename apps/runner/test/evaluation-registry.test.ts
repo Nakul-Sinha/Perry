@@ -104,6 +104,21 @@ test("source-only case registry validates and isolates snapshots", {timeout: 180
     assert.equal(existsSync(output), false);
   });
 
+  await t.test("compares separately frozen registry snapshots", () => {
+    const comparison = fileURLToPath(new URL("../../../tools/evaluation/compare-registries.ts", import.meta.url));
+    const other = join(temporary, "other-registry.json");
+    assert.equal(run([first]).status, 0);
+    assert.equal(run([{...first, id:"other", split:"holdout"}], other).status, 0);
+    const result = spawnSync(process.execPath, [comparison, output, other], {env, encoding:"utf8", windowsHide:true, timeout:30000});
+    assert.equal(result.status, 1, result.stderr);
+    const counts = JSON.parse(result.stdout);
+    assert.equal(counts.duplicateRevisions, 1);
+    assert.equal(counts.duplicateTreePairs, 1);
+    assert.equal(counts.crossSplitHeadTrees, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /synthetic-private-source-marker|perry-registry-|source\.txt/);
+    rmSync(output); rmSync(other);
+  });
+
   await t.test("rejects mixed Git object formats", t => {
     const sha256Repo = join(approved, "sha256");
     const probe = spawnSync("git", ["init", "-q", "--template=", "-b", "main", "--object-format=sha256", sha256Repo],
