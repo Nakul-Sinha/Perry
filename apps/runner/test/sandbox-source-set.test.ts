@@ -138,7 +138,12 @@ test("failed creation still cleans up and never starts source-set code", async t
 
 test("cleanup failure cannot leave a successful source-set result", async t => {
   const fake = engine(t, {cleanupCode: 125});
-  const result = await runSourceSetCheck(fixture(), image);
+  // A failed disposal intentionally latches for the lifetime of its module.
+  // Use a separate instance so later tests keep their independent baseline.
+  const module = new URL("../src/sandbox.ts", import.meta.url);
+  module.searchParams.set("case", "cleanup-failure");
+  const {runSourceSetCheck: runWithFailedCleanup} = await import(module.href);
+  const result = await runWithFailedCleanup(fixture(), image);
   assert.equal(result.status, "unavailable");
   assert.match(result.detail, /confirm disposal/);
   assert.equal(fake.calls.at(-1)!.args[1], "rm");

@@ -14,6 +14,9 @@ export interface SandboxResult {
 
 const digest = /^docker\.io\/library\/node@sha256:[0-9a-f]{64}$/;
 const unavailable = (detail: string): SandboxResult => ({ status: "unavailable", detail });
+// This only blocks future checks in this process. Other or restarted processes
+// still require a host-wide recovery fence when disposal cannot be confirmed.
+let disposalUnconfirmed = false;
 
 export interface ModuleCheck { testPath: string; modulePath: string; moduleSource: string }
 
@@ -185,8 +188,10 @@ export async function runTypeScriptSourceSetCheck(check: unknown, timeoutMs = 10
 }
 
 async function runContainer(profile: (name: string) => string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<SandboxResult> {
+  if (disposalUnconfirmed) return unavailable("A previous check container could not be confirmed disposed in this process.");
   const info = await podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.CgroupsVersion}}"], 10000, undefined, signal);
   signal?.throwIfAborted();
+  if (disposalUnconfirmed) return unavailable("A previous check container could not be confirmed disposed in this process.");
   if (info.code !== 0 || info.output !== "true v2") {
     return unavailable("Rootless local Podman with cgroup v2 is required.");
   }
@@ -205,8 +210,16 @@ async function runContainer(profile: (name: string) => string[], input: string, 
       else result = unavailable("The engine or its runtime checks could not complete the test.");
     }
   } finally {
-    const cleanup = await podman(["rm", "--force", "--ignore", "--time=0", name], 10000);
-    if (cleanup.code !== 0) result = unavailable("Podman could not confirm disposal of the check container.");
+    let confirmed = false;
+    try {
+      const cleanup = await podman(["rm", "--force", "--ignore", "--time=0", name], 10000);
+      confirmed = cleanup.code === 0 && !cleanup.timedOut;
+    } finally {
+      if (!confirmed) {
+        disposalUnconfirmed = true;
+        result = unavailable("Podman could not confirm disposal of the check container.");
+      }
+    }
   }
   return result;
 }
