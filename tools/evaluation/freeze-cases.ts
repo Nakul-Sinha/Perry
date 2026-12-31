@@ -15,7 +15,7 @@ const outputLimit = 8 * 1024 * 1024;
 const record = (value:unknown): value is Record<string,unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // Reject duplicate JSON keys rather than silently accepting the last value.
-function uniqueKeys(text:string): boolean {
+export function uniqueKeys(text:string): boolean {
   const objects: (Set<string> | null)[] = [];
   for (const token of text.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]]/g)) {
     const value = token[0];
