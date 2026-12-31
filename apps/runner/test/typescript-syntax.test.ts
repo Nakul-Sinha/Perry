@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {mkdtemp, readFile, rename, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test, type TestContext} from "node:test";
@@ -26,10 +26,33 @@ async function supervisor(t:TestContext, worker:string) {
 async function waitForPid(path:string):Promise<number> {
   const end = Date.now() + 10_000;
   while (Date.now() < end) {
-    try {return Number(await readFile(path, "utf8"));} catch {await new Promise(resolve => setTimeout(resolve, 25));}
+    try {
+      const text = await readFile(path, "utf8");
+      const pid = Number(text);
+      if (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(pid) && pid > 1) return pid;
+    } catch { /* Retry until the complete PID file is visible. */ }
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
   throw new Error("Synthetic worker did not start.");
 }
+
+test("waits for a complete, safe worker PID", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "perry-pid-"));
+  t.after(() => rm(directory, {recursive:true, force:true, maxRetries:3}));
+  const path = join(directory, "worker.pid");
+  await writeFile(path, "");
+  let resolved = false;
+  const pending = waitForPid(path).then(pid => {resolved = true; return pid;});
+  await new Promise(resolve => setTimeout(resolve, 75));
+  assert.equal(resolved, false);
+  await writeFile(path, "12x");
+  await new Promise(resolve => setTimeout(resolve, 75));
+  assert.equal(resolved, false);
+  const temporary = join(directory, "worker.pid.tmp");
+  await writeFile(temporary, "12345");
+  await rename(temporary, path);
+  assert.equal(await pending, 12345);
+});
 
 test("validates exact request identity, supported paths and source bounds", () => {
   const valid = request();
@@ -86,7 +109,7 @@ test("captures input identity before spawning the pinned parser", async () => {
 });
 
 test("cancels the worker before launch and while it is running", async t => {
-  const f = await supervisor(t, `import {writeFileSync} from 'node:fs'; writeFileSync(new URL('./worker.pid',import.meta.url),String(process.pid)); setInterval(()=>{},1000);`);
+  const f = await supervisor(t, `import {writeFileSync,renameSync} from 'node:fs'; writeFileSync(new URL('./worker.pid.tmp',import.meta.url),String(process.pid)); renameSync(new URL('./worker.pid.tmp',import.meta.url),new URL('./worker.pid',import.meta.url)); setInterval(()=>{},1000);`);
   const canceled = new AbortController();
   canceled.abort();
   assert.deepEqual(await f.check(request(),{signal:canceled.signal}),{status:"unavailable",reason:"cancelled"});
@@ -99,7 +122,7 @@ test("cancels the worker before launch and while it is running", async t => {
 });
 
 test("declaration mode cancels its worker and rejects malformed or foreign replies", async t => {
-  const stuck=await supervisor(t, `import {writeFileSync} from 'node:fs'; writeFileSync(new URL('./worker.pid',import.meta.url),String(process.pid)); setInterval(()=>{},1000);`);
+  const stuck=await supervisor(t, `import {writeFileSync,renameSync} from 'node:fs'; writeFileSync(new URL('./worker.pid.tmp',import.meta.url),String(process.pid)); renameSync(new URL('./worker.pid.tmp',import.meta.url),new URL('./worker.pid',import.meta.url)); setInterval(()=>{},1000);`);
   const stop=new AbortController();
   const pending=stuck.declarations(request(),{signal:stop.signal});
   const pid=await waitForPid(join(stuck.directory,"worker.pid"));
@@ -126,7 +149,7 @@ test("cancellation takes priority when a worker cannot be spawned", async t => {
 });
 
 test("times out and waits for a stuck worker to exit", async t => {
-  const f = await supervisor(t, `import {writeFileSync} from 'node:fs'; writeFileSync(new URL('./worker.pid',import.meta.url),String(process.pid)); setInterval(()=>{},1000);`);
+  const f = await supervisor(t, `import {writeFileSync,renameSync} from 'node:fs'; writeFileSync(new URL('./worker.pid.tmp',import.meta.url),String(process.pid)); renameSync(new URL('./worker.pid.tmp',import.meta.url),new URL('./worker.pid',import.meta.url)); setInterval(()=>{},1000);`);
   const pending = f.check(request());
   const pid = await waitForPid(join(f.directory,"worker.pid"));
   assert.deepEqual(await pending,{status:"unavailable",reason:"timeout"});

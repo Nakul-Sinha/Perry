@@ -258,10 +258,12 @@ test("cancels an owned in-flight worker and rejects already cancelled work", asy
 });
 
 test("enforces the deadline and waits until its one-shot worker is terminated", async t => {
-  const fixture = await supervisor(t, "import {writeFileSync} from 'node:fs'; writeFileSync(new URL('./worker.pid',import.meta.url),String(process.pid)); setInterval(()=>{},1000);");
+  const fixture = await supervisor(t, "import {writeFileSync,renameSync} from 'node:fs'; writeFileSync(new URL('./worker.pid.tmp',import.meta.url),String(process.pid)); renameSync(new URL('./worker.pid.tmp',import.meta.url),new URL('./worker.pid',import.meta.url)); setInterval(()=>{},1000);");
   const result = await fixture.index(input({"entry.ts": "export const total = 1;"}));
   assert.deepEqual(result.gaps, ["timeout"]);
-  const pid = Number(await readFile(join(fixture.directory, "worker.pid"), "utf8"));
+  const text = await readFile(join(fixture.directory, "worker.pid"), "utf8");
+  const pid = Number(text);
+  assert.ok(/^[1-9]\d*$/.test(text) && Number.isSafeInteger(pid) && pid > 1);
   assert.throws(() => process.kill(pid, 0), {code: "ESRCH"});
 });
 
