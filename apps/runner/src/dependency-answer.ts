@@ -8,6 +8,8 @@ const safePart = /^[A-Za-z0-9_$~-][A-Za-z0-9_.$~-]*$/;
 const privateName = /(?:^|[\/._-])(?:credentials?|secrets?|passwords?|passwd|(?:api|access|auth|private)[_-]?(?:keys?|tokens?))(?=$|[\/._-])/i;
 const groups = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 const id = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+// Keep this narrow enough that literal output cannot contain URLs or local paths.
+const declaredSpec = /^(?:[~^]?(?:\d+(?:\.\d+)?|\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?)|\*|latest|workspace:(?:\*|\^|~))(?![\s\S])/;
 
 // These exact questions ask only about a declared manifest value, not an
 // installed, resolved, transitive or historical dependency version.
@@ -85,7 +87,7 @@ export async function answerDependency(snapshot:Snapshot, request:{name:string; 
       if (!record(entries)) return unavailable;
       if (!Object.hasOwn(entries,name)) continue;
       const version = entries[name];
-      if (typeof version !== "string" || version.length > 60 || !/^[~^]?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?$/.test(version)) return unavailable;
+      if (typeof version !== "string" || version.length > 60 || !declaredSpec.test(version)) return unavailable;
       declarations.push({group,version});
     }
     signal?.throwIfAborted();
