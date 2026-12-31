@@ -2,7 +2,8 @@ import type { Snapshot } from "./contracts.ts";
 import { runSandboxCheck, safeModulePath, type SandboxResult } from "./sandbox.ts";
 import { privateReviewPath } from "./summary-privacy.ts";
 
-export const nodeImage = "docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5";
+import {nodeImage} from "./node-image.ts";
+export {nodeImage} from "./node-image.ts";
 
 export interface TestEvidenceCheck {
   kind: "node_test";
