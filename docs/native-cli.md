@@ -26,6 +26,12 @@ pnpm ask:local --repo /path/to/repo --base FULL_BASE_SHA --head FULL_HEAD_SHA --
 
 The same flag works with `pnpm review:fixture` and `pnpm runner:serve`. A co-located control service selects this route with `PERRY_CLAUDE_CLI_MODEL`. In remote mode, select it on the paired runner. Leave other model settings unset.
 
+## Local question usage
+
+For a local question, add `--json --usage` to opt into version 1 usage details. The JSON includes `usageVersion`, `actualModel` and `usage` alongside `answer`. Usage is `reported` when all observed attempts report both token counts, `partial` when only some counts are available, or `unavailable` when no counts are available. A null actual model means it could not be verified. No model call, a native CLI without usage reporting, cancellation and a failed provider call can all leave usage unavailable. Partial counts are not necessarily the total consumed. The default output is unchanged.
+
+These local details are not retained or transmitted by the paired runner, and do not provide durable accounting, spending limits or a cost estimate. Provider billing remains authoritative.
+
 Preflight verifies the exact CLI version and native account status before model-backed assessment. A paired runner validates the model ID at startup and checks the CLI when a job needs it. Deterministic PR inventory questions do not require a CLI login. An unsupported platform, missing native login or mismatched model produces an explicit incomplete result. There is no automatic API fallback. Native account eligibility and payment remain between the user and the provider. Anthropic documents unmodified native CLI integrations and applicable terms in its [integration guidance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ## Execution boundary
