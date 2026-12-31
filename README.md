@@ -86,7 +86,7 @@ An exact request such as "What changed in this PR?" returns the pinned changed-p
 
 An explicit question such as "What version of react is declared in package.json?" reads that exact manifest at the pinned head without a model call. Supported numeric specifications are reported by dependency group. They are declarations, not installed or resolved versions; unsupported specifications and ambiguous or invalid manifests are withheld. Installed, resolved, transitive, historical and multipart manifest-version questions return an unavailable answer.
 
-Semantic PR comparisons currently support one named, modified source file with one contiguous block of up to eight changed nonblank lines and equal line counts. Broader, multipart, added, deleted, or renamed-file comparisons return an unavailable answer. The pinned merge-base and head excerpts do not establish the behavior of the whole PR.
+PR comparisons currently support one named, modified source file with one contiguous block of up to eight changed nonblank lines. Pure inserted or removed lines also need a unique unchanged adjacent line. Broader, multipart, added, deleted, or renamed-file comparisons return an unavailable answer. The pinned merge-base and head excerpts do not establish the behavior of the whole PR.
 
 Configure the pilot as described in [GitHub control](docs/github-control.md), then start it from this checkout:
 
