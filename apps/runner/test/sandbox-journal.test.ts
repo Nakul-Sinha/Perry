@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {chmod, link, mkdtemp, readFile, rm, symlink, unlink, writeFile} from "node:fs/promises";
+import {chmod, link, mkdtemp, open, readFile, rm, symlink, unlink, writeFile, type FileHandle} from "node:fs/promises";
 import {execFileSync} from "node:child_process";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -62,4 +62,57 @@ test("matching FIFOs, symlinks and hardlinks remain unresolved", {skip:!supporte
   await assert.rejects(journal.confirmDisposed(name));
   assert.equal(await readFile(marker, "utf8"), name + "\n");
   await journal.close();
+});
+
+for (const failedSync of ["file", "directory"] as const) {
+  test(`record rejects when ${failedSync} sync fails`, {skip:!supported}, async t => {
+    const root = await mkdtemp(join(tmpdir(), "perry-journal-"));
+    t.after(() => rm(root, {recursive:true, force:true}));
+    const journal = await SandboxJournal.open(root);
+    t.after(() => journal.close());
+    const probe = await open(join(root, "probe"), "w");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    const sync = prototype.sync;
+    await probe.close();
+    await unlink(join(root, "probe"));
+    let failures = 0;
+    t.mock.method(prototype, "sync", async function(this:FileHandle) {
+      if ((await this.stat()).isDirectory() === (failedSync === "directory")) {
+        failures++;
+        throw new Error("simulated sync failure");
+      }
+      await sync.call(this);
+    });
+    await assert.rejects(journal.record(), {message:"The sandbox incident journal is unavailable."});
+    assert.equal(failures, 1);
+    t.mock.restoreAll();
+    const unresolved = await journal.unresolved();
+    assert.equal(unresolved.overflow, false);
+    assert.equal(unresolved.names.length, 1);
+    assert.match(unresolved.names[0]!, /^perry-check-/);
+    // The current entry is observable, but a failed sync does not prove persistence after a crash.
+  });
+}
+
+test("confirmation rejects if directory sync fails after removal", {skip:!supported}, async t => {
+  const root = await mkdtemp(join(tmpdir(), "perry-journal-"));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const journal = await SandboxJournal.open(root);
+  t.after(() => journal.close());
+  const name = await journal.record();
+  const probe = await open(join(root, name), "r");
+  const prototype = Object.getPrototypeOf(probe) as FileHandle;
+  const sync = prototype.sync;
+  await probe.close();
+  let failures = 0;
+  t.mock.method(prototype, "sync", async function(this:FileHandle) {
+    if ((await this.stat()).isDirectory()) {
+      failures++;
+      throw new Error("simulated sync failure");
+    }
+    await sync.call(this);
+  });
+  await assert.rejects(journal.confirmDisposed(name), {message:"The sandbox incident journal is unavailable."});
+  assert.equal(failures, 1);
+  // Removal happened before the failed sync; no claim is made about state after a crash.
 });
