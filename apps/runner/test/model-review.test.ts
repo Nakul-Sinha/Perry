@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { anthropicBackend, investigate, type ContextFile } from "../src/model-review.ts";
 import type { Finding } from "../src/contracts.ts";
+import {renderReport} from "../src/report.ts";
 
 const oldSha = "1".repeat(40);
 const newSha = "2".repeat(40);
@@ -71,6 +72,33 @@ test("the fresh verifier independently cites both source versions before a findi
   assert.equal(review.findings.length, 1);
   assert.deepEqual(review.findings[0]?.evidence, { path: "tax.ts", line: 1, sha: newSha });
   assert.ok(review.findings[0]?.impact.includes(oldSha));
+});
+
+test("same-line verified findings preserve the strongest severity and disclose distinct omissions", async () => {
+  for (const severities of [["low", "critical"], ["critical", "low"]] as const) {
+    const review = await investigate(source, async role => role === "investigator"
+      ? draft(severities.map(severity => ({...item, severity})))
+      : verified(accepted, {...accepted,index:1}));
+    assert.equal(review.findings.length, 1);
+    assert.equal(review.findings[0]!.severity, "critical");
+    assert.deepEqual(review.coveredPaths, []);
+    assert.match(review.limitations.join(" "), /multiple verified claims.*distinct issues may be omitted/i);
+    const report = renderReport({snapshot:{base:oldSha,merge_base:oldSha,head:newSha}, assessment:"partial",
+      inspection:{changes:[],findings:review.findings,coverage:[{path:"tax.ts",disposition:"incomplete",reason:"Additional findings may be omitted."}],limitations:review.limitations},
+      readiness:{freshness:"current",mergeability:"clean",checks:"passed",prerequisites:"satisfied",unresolvedMaterialRisk:false}});
+    assert.equal(report.recommendation,"DO NOT MERGE");
+    assert.ok(report.score <= 3);
+  }
+  const duplicate = await investigate(source, async role => role === "investigator"
+    ? draft([item,item]) : verified(accepted,{...accepted,index:1}));
+  assert.equal(duplicate.findings.length, 1);
+  assert.deepEqual(duplicate.limitations, []);
+  assert.deepEqual(duplicate.coveredPaths,["tax.ts"]);
+  const different = await investigate(source, async role => role === "investigator"
+    ? draft([item,{...item,title:"A separate same-line defect"}]) : verified(accepted,{...accepted,index:1}));
+  assert.equal(different.findings.length,1);
+  assert.deepEqual(different.coveredPaths,[]);
+  assert.match(different.limitations.join(" "), /multiple verified claims.*distinct issues may be omitted/i);
 });
 
 test("sensitive investigator text is withheld before verifier dispatch", async () => {

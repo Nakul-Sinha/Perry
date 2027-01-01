@@ -39,7 +39,7 @@ globalThis.fetch = async (url, init) => {
     name: "total", importer: { file: importer, line: 1, quote: files[importer].text.split("\n")[0].trim() },
   } } : {};
   const claim = consumer ? {
-    title: "Removed export breaks invoice", severity: "medium", trigger: "Load invoice.mjs.",
+    title: "Removed export breaks invoice", severity: process.env.PERRY_TEST_SEVERITY ?? "medium", trigger: "Load invoice.mjs.",
     impact: "The unchanged caller imports total.", fix: "Keep an export named total.", cause, prior, ...linking,
   } : {
     title: "Empty cart throws", severity: "medium", trigger: "Request an empty cart total.",
