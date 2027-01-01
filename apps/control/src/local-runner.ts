@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { MentionRequest } from "./intake.ts";
 import type { Bodies, Refs } from "./worker.ts";
@@ -16,6 +16,76 @@ const providers = {
   "opencode-chat": {setting: "PERRY_OPENCODE_CHAT_MODEL", flag: "--opencode-chat-model", key: "OPENCODE_API_KEY"},
   "claude-cli": {setting: "PERRY_CLAUDE_CLI_MODEL", flag: "--claude-cli-model", key: undefined},
 } as const;
+
+const disposalWarning = "Perry could not confirm sandbox container disposal. Stop sandbox work and reconcile the local Podman state.";
+const cancellationWarning = "Perry could not confirm sandbox cleanup after runner cancellation. Stop sandbox work and reconcile the local Podman state.";
+const terminationWarning = "Perry could not confirm sandbox cleanup after runner termination. Stop sandbox work and reconcile the local Podman state.";
+
+// Abortable execFile reports its error before the child has finished its
+// cancellation cleanup. Keep the pipe open and wait for close when a sandbox
+// was selected. This is not a cross-process or durable cleanup fence.
+function runCheckedChild(args:string[], env:NodeJS.ProcessEnv, signal:AbortSignal, execute:typeof execFile):Promise<string> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let child:ReturnType<typeof execFile> | undefined;
+    let closed = false, settled = false, stopped:"cancelled" | "deadline" | undefined, warned = false;
+    let deadline:ReturnType<typeof setTimeout> | undefined, grace:ReturnType<typeof setTimeout> | undefined, hardWait:ReturnType<typeof setTimeout> | undefined;
+    let response:{error:ExecFileException | null; stdout:string; stderr:string} | undefined;
+    const warn = (message:string) => {if (!warned) {warned = true; console.error(message);}};
+    const finish = () => {
+      if (settled || !response || (!closed && child?.pid !== undefined)) return;
+      settled = true;
+      if (deadline) clearTimeout(deadline);
+      if (grace) clearTimeout(grace);
+      if (hardWait) clearTimeout(hardWait);
+      signal.removeEventListener("abort", abort);
+      if (response.stderr.split(/\r?\n/).includes(disposalWarning)) warn(disposalWarning);
+      if (stopped === "deadline" || response.error && child?.pid !== undefined && response.error.code !== 1) warn(terminationWarning);
+      if (stopped === "cancelled" || signal.aborted) {
+        if (response.error?.signal) warn(cancellationWarning);
+        reject(signal.reason);
+      } else if (stopped === "deadline") {
+        reject(new Error("Local runner unavailable."));
+      } else if (response.error && response.error.code !== 1) reject(new Error("Local runner unavailable."));
+      else resolve(response.stdout);
+    };
+    const stop = (reason:"cancelled" | "deadline") => {
+      if (settled || stopped) return;
+      stopped = reason;
+      if (reason === "deadline") warn(terminationWarning);
+      try {
+        if (child?.killed) warn(reason === "deadline" ? terminationWarning : cancellationWarning);
+        else child?.kill("SIGTERM");
+      } catch { /* The bounded wait still applies. */ }
+      grace = setTimeout(() => {
+        warn(reason === "deadline" ? terminationWarning : cancellationWarning);
+        try {child?.kill("SIGKILL");} catch { /* Disposal remains unconfirmed. */ }
+        hardWait = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          if (deadline) clearTimeout(deadline);
+          signal.removeEventListener("abort", abort);
+          child?.stdout?.destroy(); child?.stderr?.destroy(); child?.unref();
+          reject(stopped === "cancelled" || signal.aborted ? signal.reason : new Error("Local runner unavailable."));
+        }, 5000);
+      }, 15000);
+    };
+    const abort = () => stop("cancelled");
+    try {
+      // execFile's own timeout sends SIGTERM but cannot bound a child that
+      // handles or ignores it, so enforce the same deadline independently.
+      deadline = setTimeout(() => stop("deadline"), 250_000);
+      child = execute(process.execPath, args, {env, maxBuffer:RESULT_BYTES, windowsHide:true},
+        (error, stdout, stderr) => {response = {error, stdout, stderr:stderr ?? ""}; finish();});
+      child?.once("close", () => {closed = true; finish();});
+      if (!settled) {
+        signal.addEventListener("abort", abort, {once:true});
+        if (signal.aborted) abort();
+        finish();
+      }
+    } catch {if (deadline) clearTimeout(deadline); signal.removeEventListener("abort", abort); reject(new Error("Local runner unavailable."));}
+  });
+}
 
 export interface ApprovedModel {provider: keyof typeof providers; model: string}
 
@@ -92,13 +162,14 @@ export async function runLocal(repo: string, r: MentionRequest, refs: Refs, sign
       }
     }
   }
-  const body = await new Promise<string>((resolve, reject) => {
-    runtime.execute(process.execPath, args, { env, signal, timeout: selected ? 250_000 : 150_000, maxBuffer: RESULT_BYTES, windowsHide: true },
+  const body = selected ? await runCheckedChild(args, env, signal, runtime.execute) : await new Promise<string>((resolve, reject) => {
+    runtime.execute(process.execPath, args, { env, signal, timeout: 150_000, maxBuffer: RESULT_BYTES, windowsHide: true },
       (error, stdout) => {
         if (error && error.code !== 1) reject(new Error("Local runner unavailable."));
         else resolve(stdout);
       });
   });
+  signal.throwIfAborted();
   const report = JSON.parse(body);
   if (r.kind === "question" && typeof report?.answer === "string") return { answer: report.answer };
   if (r.kind === "review" && report?.assessment) {

@@ -96,7 +96,8 @@ test("existing Anthropic string and approved runtime check keep their behavior",
   assert.ok(call.args.includes("--anthropic-model"));
   assert.ok(call.args.includes("--test=tests/total.test.mjs"));
   assert.ok(call.args.includes("--module=total.mjs"));
-  assert.equal(call.options.timeout, 250_000);
+  // Checked children use the separately tested deadline and cleanup grace.
+  assert.equal(call.options.timeout, undefined);
   assert.deepEqual(call.options.env, {
     PATH: env.PATH, SystemRoot: env.SystemRoot, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
     HOME: env.HOME, USER: env.USER, XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
