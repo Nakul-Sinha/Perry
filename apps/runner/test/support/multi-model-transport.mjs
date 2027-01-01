@@ -93,7 +93,7 @@ globalThis.fetch = async (url, init) => {
   }
   const proposes = (mode === "bug" && batch === 2) || (mode === "counterexample" && batch === 1) || mode === "both"
     || (mode === "first-failure" && batch === 2) || (mode === "second-failure" && batch === 1) || mode === "manifest" || mode === "lockfile";
-  let candidates = proposes ? [{title: "Incorrect calculation in " + path, severity: "high", cause: cite("head"), prior: cite("merge_base"),
+  let candidates = proposes ? [{title: "Incorrect calculation in " + path, severity: mode === "both" && batch === 2 ? "critical" : "high", cause: cite("head"), prior: cite("merge_base"),
     trigger: "Call the changed calculation.", impact: "The calculation returns an incorrect result.", fix: "Restore the prior calculation."}] : [];
   if (mode === "counterexample" && batch === 1) {
     assert.ok(!files.some(item => item.path === "file07.py"));

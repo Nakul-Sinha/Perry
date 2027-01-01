@@ -144,6 +144,9 @@ test("two investigations and two verifiers aggregate their reported usage", t =>
   const {assessment, calls} = run(t, "both");
   assert.deepEqual(calls, ["1 investigator", "1 verifier", "2 investigator", "2 verifier"]);
   assert.equal(assessment.findings.length, 2);
+  assert.deepEqual(assessment.findings.map(finding => [finding.evidence.path, finding.severity]), [["file01.py", "high"], ["file07.py", "critical"]]);
+  assert.equal(assessment.findings[0]!.evidence.sha, assessment.snapshot!.head);
+  assert.equal(assessment.findings[1]!.evidence.sha, assessment.snapshot!.head);
   assert.equal(assessment.provenance.actualModel, "fixture-model");
   assert.deepEqual(assessment.provenance.usage, {status: "reported", inputTokens: 600, outputTokens: 200});
 });

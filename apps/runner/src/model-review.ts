@@ -6,6 +6,7 @@ import { nativeClaudeBackend, NativeClaudeUnavailable } from "./native-claude.ts
 import { historySensitive, payloadWithHistory, type HistoryContext } from "./history-context.ts";
 import type { ProviderUsage } from "./provider-usage.ts";
 import {readChangedPeers, type ChangedPeerProof} from "./changed-peers.ts";
+import {mergeFinding} from "./finding-merge.ts";
 
 export type ContextFile = {
   path: string; ref: "head" | "merge_base" | "base"; sha: string; text: string; changed: boolean;
@@ -379,7 +380,6 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
         || !["accept", "reject", "unresolved"].includes(String(verdict.verdict))) throw new Error();
       decisions.set(verdict.index, verdict);
     }
-    const accepted = new Set<string>();
     for (const [index, decision] of decisions) {
       if (decision.verdict === "reject") continue;
       const item = cases[index]!;
@@ -422,9 +422,10 @@ export async function investigate(context: ContextFile[], call: Call, checksRun?
         gaps.add("A proposed finding was withheld by the sensitive-content filter.");
         continue;
       }
-      if (accepted.has(id)) continue;
-      accepted.add(id);
-      findings.push(finding);
+      if (mergeFinding(findings, finding) === "collapsed") {
+        complete = false;
+        gaps.add("Multiple verified claims were grouped under one finding; distinct issues may be omitted.");
+      }
     }
   } catch (error) {
     complete = false;

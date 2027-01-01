@@ -23,6 +23,7 @@ import { NativeClaudeUnavailable } from "./native-claude.ts";
 import { policyNotices, readRepositoryPolicy, startPolicyDeadline } from "./repository-policy.ts";
 import { ProviderUsage } from "./provider-usage.ts";
 import { privateReviewPath } from "./summary-privacy.ts";
+import {mergeCorroboration, mergeFinding} from "./finding-merge.ts";
 
 // Keep all original facts while giving a bounded number of verified details
 // room in the six visible summary bullets.
@@ -199,6 +200,7 @@ async function run(args: string[]) {
     if (runtime && !checks.length) limitations.push(...runtime.notes);
     if (selection && policy.policy) {
       const notes = new Set<string>();
+      const corroborations: typeof findings = [];
       limitations[0] = "Local preview with bounded source and no live GitHub prerequisites.";
       const call = selection.connect(selection.model);
       for (let offset = 0; offset < 12; offset += 6) {
@@ -222,12 +224,15 @@ async function run(args: string[]) {
         for (const finding of modelFindings) {
           const confirmed = imports.findings.find(issue => issue.id === finding.id);
           if (confirmed) {
-            confirmed.verifiedProvider = finding.evidence;
+            if (mergeCorroboration(confirmed, corroborations, finding) === "collapsed") {
+              policyGap = true;
+              notes.add("Multiple verified claims were grouped under one finding; distinct issues may be omitted.");
+            }
             continue;
           }
-          if (!findings.some(other => other.evidence.path === finding.evidence.path
-            && other.evidence.line === finding.evidence.line && other.title === finding.title)) {
-            findings.push(finding);
+          if (mergeFinding(findings, finding) === "collapsed") {
+            policyGap = true;
+            notes.add("Multiple verified claims were grouped under one finding; distinct issues may be omitted.");
           }
         }
         if (reviewed.coveredPaths.length || modelFindings.length) {

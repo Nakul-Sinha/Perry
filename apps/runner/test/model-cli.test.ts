@@ -37,6 +37,21 @@ for (const scenario of ["empty-cart", "cart-refactor", "unchanged-consumer"]) {
   });
 }
 
+test("a corroborated static finding retains a higher verified model severity", () => {
+  const output = execFileSync(process.execPath, [fixture, "unchanged-consumer", "--anthropic-model", "fixture-model", "--json"], {
+    encoding:"utf8", timeout:60_000, windowsHide:true,
+    env:{PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, TEMP:process.env.TEMP, TMP:process.env.TMP,
+      NODE_OPTIONS:"--import=" + transport, ANTHROPIC_API_KEY:"fixture-access", PERRY_TEST_SEVERITY:"critical"},
+  });
+  const report = JSON.parse(output);
+  const match = report.assessment.findings.filter((finding:{id:string}) => finding.id === "esm-export:total.mjs:total");
+  assert.equal(match.length, 1);
+  assert.equal(match[0].severity, "critical");
+  assert.ok(match[0].verifiedProvider);
+  assert.equal(report.recommendation, "DO NOT MERGE");
+  assert.ok(report.score <= 3);
+});
+
 for (const [provider, key, flag] of [
   ["openai", "OPENAI_API_KEY", "--openai-model"],
   ["opencode", "OPENCODE_API_KEY", "--opencode-chat-model"],
