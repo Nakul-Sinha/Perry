@@ -40,7 +40,7 @@ globalThis.fetch = async (url, init) => {
   } } : {};
   const claim = consumer ? {
     title: "Removed export breaks invoice", severity: process.env.PERRY_TEST_SEVERITY ?? "medium", trigger: "Load invoice.mjs.",
-    impact: "The unchanged caller imports total.", fix: "Keep an export named total.", cause, prior, ...linking,
+    impact: process.env.PERRY_TEST_MODEL_IMPACT ?? "The unchanged caller imports total.", fix: "Keep an export named total.", cause, prior, ...linking,
   } : {
     title: "Empty cart throws", severity: "medium", trigger: "Request an empty cart total.",
     impact: "An empty array has no first accumulator.", fix: "Pass zero as the initial value.", cause, prior,

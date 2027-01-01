@@ -20,6 +20,11 @@ export function mergeCorroboration(staticFinding:Finding, models:Finding[], find
   const outcome = mergeFinding(models, finding);
   const strongest = models.find(item => item.id === finding.id)!;
   staticFinding.verifiedProvider = strongest.evidence;
-  if (rank[strongest.severity] > rank[staticFinding.severity]) staticFinding.severity = strongest.severity;
+  if (rank[strongest.severity] > rank[staticFinding.severity]) {
+    staticFinding.severity = strongest.severity;
+    staticFinding.trigger = strongest.trigger;
+    staticFinding.impact = strongest.impact;
+    staticFinding.fix = strongest.fix;
+  }
   return outcome;
 }

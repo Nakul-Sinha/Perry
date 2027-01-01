@@ -48,8 +48,31 @@ test("a corroborated static finding retains a higher verified model severity", (
   assert.equal(match.length, 1);
   assert.equal(match[0].severity, "critical");
   assert.ok(match[0].verifiedProvider);
+  assert.equal(match[0].trigger, "Load invoice.mjs.");
+  assert.match(match[0].impact, /The unchanged caller imports total\./);
+  assert.match(match[0].impact, /The unchanged caller still imports total\./);
+  assert.equal(match[0].fix, "Keep an export named total.");
+  assert.equal(match[0].evidence.path, "invoice.mjs");
+  assert.equal(match[0].verifiedProvider.path, "total.mjs");
+  assert.match(report.findings, /The unchanged caller still imports total\./);
   assert.equal(report.recommendation, "DO NOT MERGE");
   assert.ok(report.score <= 3);
+});
+
+test("corroborating rationale stays literal and sensitive claims are withheld", () => {
+  const baseEnv = {PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, TEMP:process.env.TEMP, TMP:process.env.TMP,
+    NODE_OPTIONS:"--import=" + transport, ANTHROPIC_API_KEY:"fixture-access", PERRY_TEST_SEVERITY:"critical"};
+  const run = (impact:string) => JSON.parse(execFileSync(process.execPath, [fixture, "unchanged-consumer", "--anthropic-model", "fixture-model", "--json"], {
+    encoding:"utf8", timeout:60_000, windowsHide:true, env:{...baseEnv,PERRY_TEST_MODEL_IMPACT:impact},
+  }));
+  const markup = "Charge [link](https://invalid.example) @everyone";
+  const rendered = run(markup);
+  assert.ok(rendered.findings.includes("- Impact: `" + markup));
+  assert.equal(rendered.assessment.findings[0].severity,"critical");
+  const withheld = run('password="synthetic-private-value"');
+  assert.doesNotMatch(JSON.stringify(withheld),/synthetic-private-value/);
+  assert.equal(withheld.assessment.findings[0].severity,"medium");
+  assert.match(JSON.stringify(withheld.assessment.limitations),/withheld by the sensitive-content filter/);
 });
 
 for (const [provider, key, flag] of [
