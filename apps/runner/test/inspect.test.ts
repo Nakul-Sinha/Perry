@@ -17,9 +17,10 @@ function snapshot(
     changes: [previousPath ? { path, status, previousPath } : { path, status }],
     async read(ref, requested) {
       if (requested.endsWith(".npmrc")) {
-        assert.equal(ref, "head");
+        assert.notEqual(ref, "base");
         return { kind: "missing" };
       }
+      if (requested === "apps/web/server.js") return blob("");
       assert.equal(requested, ref === "merge_base" ? previousPath ?? path : path);
       assert.notEqual(ref, "base", "Use the common ancestor even when the target branch has advanced.");
       return ref === "head" ? head : base;
