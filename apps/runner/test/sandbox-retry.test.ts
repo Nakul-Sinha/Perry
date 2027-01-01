@@ -73,5 +73,7 @@ for (const scenario of ["failed", "cancel", "throw", "timeout", "clean", "concur
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", script, scenario],
       {cwd:fileURLToPath(new URL("../../../", import.meta.url)), encoding:"utf8", timeout:15000, windowsHide:true});
     assert.equal(child.status, 0, child.stderr);
+    const warning = "Perry could not confirm sandbox container disposal. Stop sandbox work and reconcile the local Podman state.\n";
+    assert.equal(child.stderr, scenario === "clean" ? "" : warning);
   });
 }
