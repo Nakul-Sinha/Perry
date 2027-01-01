@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from "node:fs";
+import {chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {test, type TestContext} from "node:test";
@@ -10,6 +10,7 @@ import {parseAssessment, type CodeAssessment} from "@perry/review";
 
 const entry = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const unavailable = new URL("./support/source-set-unavailable.mjs", import.meta.url).href;
+const cleanupWarning = new URL("./support/sandbox-cleanup-warning.mjs", import.meta.url).href;
 const testPath = "test/cart.test.mjs", barrelPath = "src/barrel.mjs", totalPath = "src/total.mjs";
 const sources = [barrelPath, totalPath];
 const selected = ["--test", testPath, ...sources.flatMap(path => ["--source", path])];
@@ -182,4 +183,29 @@ test("source-set selection cannot grant unsupported source coverage or readiness
   assert.deepEqual(assessment.coverage.map(entry => [entry.path, entry.disposition]), [["design.md", "incomplete"]]);
   assert.equal(assessment.status, "unassessed"); assert.equal(output.score, 0); assert.equal(output.recommendation, "HOLD");
   assert.deepEqual(assessment.findings, []);
+});
+
+test("direct review warns on unconfirmed cleanup after cancellation", {skip:process.platform !== "linux" || process.getuid?.() === 0}, t => {
+  const fixture = repository(t), sha = fixture.commit();
+  // This fixture has a full local history. Older WSL Git can run the fixture
+  // but does not recognize the no-lazy-fetch flag used by source acquisition.
+  let path = process.env.PATH ?? "";
+  if (spawnSync("git", ["--no-lazy-fetch", "--version"]).status !== 0) {
+    const bin = mkdtempSync(join(tmpdir(), "perry-git-test-"));
+    t.after(() => rmSync(bin, {recursive:true, force:true}));
+    const git = join(bin, "git");
+    writeFileSync(git, '#!/bin/sh\nif [ "$1" = "--no-pager" ] && [ "$2" = "--no-lazy-fetch" ]; then shift 2; exec /usr/bin/git --no-pager "$@"; fi\nexec /usr/bin/git "$@"\n');
+    chmodSync(git, 0o700);
+    path = bin + ":" + path;
+  }
+  const run = spawnSync(process.execPath, ["--import", cleanupWarning, entry, "review", "--repo", fixture.repo,
+    "--base", sha, "--head", sha, "--test", testPath, "--json"], {
+    env: {PATH:path, GIT_CONFIG_GLOBAL:"/dev/null", GIT_CONFIG_NOSYSTEM:"1"},
+    encoding:"utf8", timeout:120_000, maxBuffer:10 * 1024 * 1024,
+  });
+  assert.equal(run.status, 1, run.stderr);
+  assert.equal(run.stderr, "Perry could not confirm sandbox container disposal. Stop sandbox work and reconcile the local Podman state.\n", run.stdout);
+  const result = JSON.parse(run.stdout);
+  assert.equal(result.assessment.status, "canceled");
+  assert.doesNotMatch(run.stderr, /cart|source|perry-source-set-cli/);
 });

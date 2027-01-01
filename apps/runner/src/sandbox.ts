@@ -218,6 +218,7 @@ async function runContainer(profile: (name: string) => string[], input: string, 
       if (!confirmed) {
         disposalUnconfirmed = true;
         result = unavailable("Podman could not confirm disposal of the check container.");
+        console.error("Perry could not confirm sandbox container disposal. Stop sandbox work and reconcile the local Podman state.");
       }
     }
   }
