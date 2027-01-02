@@ -52,7 +52,7 @@ test("severity caps and deductions apply once for each root cause", () => {
     assert.equal(report.recommendation, severity === "low" ? "MERGE" : "DO NOT MERGE");
     assert.equal(report.findings.split("Broken one").length - 1, 1);
     assert.ok(report.findings.includes("packages/app/package.json:14"));
-    assert.ok(report.findings.includes("Static evidence"));
+    assert.ok(report.findings.includes("Source evidence"));
     assert.ok(report.findings.includes("Suggested fix (untested)"));
   }
   const input = reviewed();

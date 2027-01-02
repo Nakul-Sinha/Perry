@@ -52,7 +52,7 @@ function render(input: RenderInput, result: Readiness, facts: ReadinessFacts) {
     bugs.push([
       `${index + 1}. **${finding.severity.toUpperCase()}** ${prose(finding.title)}`,
       "   - Trigger: " + prose(finding.trigger), "   - Impact: " + prose(finding.impact),
-      `   - Static evidence: ${literal(`${path}:${line}`)} at ${literal(sha)}`,
+      `   - Source evidence: ${literal(`${path}:${line}`)} at ${literal(sha)}`,
       ...(finding.verifiedProvider ? ["   - Independently verified provider: "
         + literal(finding.verifiedProvider.path + ":" + finding.verifiedProvider.line) + " at " + literal(finding.verifiedProvider.sha)] : []),
       "   - Suggested fix (untested): " + prose(finding.fix),

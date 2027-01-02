@@ -67,6 +67,21 @@ test("source and model text stay literal and every suggested fix remains unteste
   assert.ok(!report.findings.includes("\u2028"));
 });
 
+test("stored assessments render source citations without inferring the analysis method", () => {
+  for (const schemaVersion of ["1.0", "1.1"] as const) {
+    for (const id of ["cause-one", "model:src/total.mjs:2"]) {
+      const input = {...assessment(), schemaVersion, findings: [finding(id)]};
+      const parsed = parseAssessment(input);
+      const before = JSON.stringify(parsed);
+      const report = renderAssessment(parsed, clear);
+      assert.match(report.findings, /Source evidence: `src\/total\.mjs:2`/);
+      assert.doesNotMatch(report.findings, /Static evidence:/);
+      assert.equal(parsed.findings[0]!.verification, "static_supported");
+      assert.equal(JSON.stringify(parsed), before);
+    }
+  }
+});
+
 test("structured runtime outcomes display exact revision and environment without proving a fix", () => {
   const input = assessment();
   input.checks = [{kind: "node_test", ref: "head", sha: head, path: "test/cart.test.mjs", modulePath: "src/cart.mjs",

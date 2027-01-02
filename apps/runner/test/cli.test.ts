@@ -24,6 +24,8 @@ for (const scenario of ["broken", "clean", "unsupported", "missing"]) {
       assert.match(proc.stdout, /index\.mjs:1/);
       assert.match(proc.stdout, /consumer\.mjs:1/);
       assert.match(proc.stdout, /subtotal/);
+      assert.match(proc.stdout, /Source evidence: `package\.json:4`/);
+      assert.doesNotMatch(proc.stdout, /Static evidence:/);
     } else if (scenario === "clean") {
       assert.match(proc.stdout, /HOLD \| 4\/10/);
       assert.match(proc.stdout, /No verified bugs found within the reviewed scope/);
