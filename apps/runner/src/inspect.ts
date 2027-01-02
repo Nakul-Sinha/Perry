@@ -85,24 +85,28 @@ function targetOf(script: unknown): string | undefined {
 
 function inspectScripts(
   path: string, sha: string, text: string, before: Record<string, unknown>, after: Record<string, unknown>,
+  start: { headMissing:boolean; basePresent:boolean },
 ): Finding[] {
   const lines = scriptLines(text);
   const findings = new Map<string, Finding>();
   for (const [caller, script] of Object.entries(after)) {
     const target = targetOf(script);
-    if (!target || implicitScripts.has(target) || Object.hasOwn(after, target) || !simpleName.test(caller)
+    if (!target || (implicitScripts.has(target) && (target !== "start" || !start.headMissing)) || Object.hasOwn(after, target) || !simpleName.test(caller)
       || privateSummaryIdentifier(caller) || privateSummaryIdentifier(target)) continue;
     if (after[`pre${caller}`]) continue; // A pre-hook can change the manifest before npm runs again.
     const prior = before[caller];
-    if (typeof prior === "string" && priorRun.exec(prior)?.[2] === target && typeof before[target] !== "string") continue;
+    if (typeof prior === "string" && priorRun.exec(prior)?.[2] === target && typeof before[target] !== "string"
+      && (target !== "start" || Object.hasOwn(before, "start") || Object.hasOwn(before, `pre${caller}`)
+        || Object.hasOwn(before, "prestart") || !start.basePresent)) continue;
     const line = lines.get(caller);
     if (!line || findings.has(target)) continue;
     findings.set(target, {
       id: `missing-script:${path}/${target}`,
       severity: "medium",
       title: `Missing npm script ${target}`,
-      trigger: `Run npm run ${caller} in this package with default npm script settings.`,
-      impact: `The caller delegates directly to ${target}, which is absent from the committed scripts. npm reports a missing script.`,
+      trigger: `Run npm run ${caller} in this package${target === "start" ? " from a clean checkout" : ""} with default npm script settings.`,
+      impact: `The caller delegates directly to ${target}, which is absent from the committed scripts.`
+        + (target === "start" ? " The package-root server.js default is also absent." : "") + " npm reports a missing script.",
       fix: `Define ${target} in this package or update ${caller} to invoke the intended existing script.`,
       evidence: { sha, path, line },
     });
@@ -158,20 +162,21 @@ function describeDependencies(path: string, before: Record<string, unknown>, aft
 }
 
 async function hasCustomNpmConfig(
-  snapshot: Snapshot, path: string, cache: Map<string, boolean>,
+  snapshot: Snapshot, path: string, cache: Map<string, boolean>, ref: "head" | "merge_base" = "head",
 ): Promise<boolean> {
   const parts = path.split("/");
   if (parts.length > 16) return true;
   for (let depth = 0; depth < parts.length; depth++) {
     const config = [...parts.slice(0, depth), ".npmrc"].join("/");
-    let custom = cache.get(config);
+    const key = ref + ":" + config;
+    let custom = cache.get(key);
     if (custom === undefined) {
-      const blob = await snapshot.read("head", config);
+      const blob = await snapshot.read(ref, config);
       custom = blob.kind === "unavailable" || (blob.kind === "text" && blob.text.split(/\r?\n/).some(line => {
         const setting = line.trim();
         return setting.length > 0 && !/^[#;]/.test(setting);
       }));
-      cache.set(config, custom);
+      cache.set(key, custom);
     }
     if (custom) return true;
   }
@@ -228,7 +233,37 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection & {package
       } else if (Object.keys(base.scripts).length > scriptBudget || Object.keys(head.scripts).length > scriptBudget) {
         gap = "JSON parsed. Script count exceeds the per-manifest limit.";
       } else if (headBlob.kind === "text") {
-        const candidates = inspectScripts(path, snapshot.head, headBlob.text, base.scripts, head.scripts);
+        let startHeadMissing = false, startBasePresent = false;
+        const baseScripts:Record<string, unknown> = base.scripts;
+        const startInvocations = Object.entries(head.scripts).filter(([caller, script]) => targetOf(script) === "start"
+          && simpleName.test(caller) && !privateSummaryIdentifier(caller));
+        const startCallers = startInvocations.filter(([caller]) => !head.scripts[`pre${caller}`]);
+        if (startInvocations.length !== startCallers.length && !Object.hasOwn(head.scripts, "start")) {
+          gap = "An npm lifecycle hook prevents verification of the default start delegation.";
+        }
+        if (startCallers.length && !Object.hasOwn(head.scripts, "start")) {
+          const serverPath = (manifestPath:string) => manifestPath.slice(0, manifestPath.lastIndexOf("/") + 1) + "server.js";
+          const server = await snapshot.read("head", serverPath(path));
+          startHeadMissing = server.kind === "missing";
+          if (server.kind === "unavailable") gap = (gap ? gap + " " : "") + "The default npm start source was unavailable for verification.";
+          if (startHeadMissing && startCallers.some(([caller]) => typeof baseScripts[caller] === "string"
+            && priorRun.exec(baseScripts[caller] as string)?.[2] === "start" && !Object.hasOwn(baseScripts, "start"))) {
+            const priorServer = await snapshot.read("merge_base", serverPath(previousPath ?? path));
+            startBasePresent = priorServer.kind === "text";
+            if (priorServer.kind === "unavailable") gap = (gap ? gap + " " : "") + "The previous default npm start source was unavailable for verification.";
+            if (startBasePresent && await hasCustomNpmConfig(snapshot, previousPath ?? path, configs, "merge_base")) {
+              startBasePresent = false;
+              gap = (gap ? gap + " " : "") + "Custom or unavailable previous npm configuration prevents verification of the start baseline.";
+            }
+            if (startCallers.some(([caller]) => typeof baseScripts[caller] === "string"
+              && priorRun.exec(baseScripts[caller] as string)?.[2] === "start"
+              && (Object.hasOwn(baseScripts, `pre${caller}`) || Object.hasOwn(baseScripts, "prestart")))) {
+              gap = (gap ? gap + " " : "") + "A previous npm lifecycle hook prevents verification of the start baseline.";
+            }
+          }
+        }
+        const candidates = inspectScripts(path, snapshot.head, headBlob.text, baseScripts, head.scripts,
+          {headMissing:startHeadMissing, basePresent:startBasePresent});
         if (candidates.length && await hasCustomNpmConfig(snapshot, path, configs)) {
           gap = "Custom or unavailable npm configuration prevents verification under default script settings.";
         } else {
