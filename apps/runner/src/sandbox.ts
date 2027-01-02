@@ -14,9 +14,10 @@ export interface SandboxResult {
 
 const digest = /^docker\.io\/library\/node@sha256:[0-9a-f]{64}$/;
 const unavailable = (detail: string): SandboxResult => ({ status: "unavailable", detail });
-// This only blocks future checks in this process. Other or restarted processes
-// still require a host-wide recovery fence when disposal cannot be confirmed.
+// These guards apply only to this loaded module instance. Other instances or
+// restarted processes still require a host-wide recovery fence.
 let disposalUnconfirmed = false;
+let sandboxActive = false;
 
 export interface ModuleCheck { testPath: string; modulePath: string; moduleSource: string }
 
@@ -188,10 +189,17 @@ export async function runTypeScriptSourceSetCheck(check: unknown, timeoutMs = 10
 }
 
 async function runContainer(profile: (name: string) => string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<SandboxResult> {
-  if (disposalUnconfirmed) return unavailable("A previous check container could not be confirmed disposed in this process.");
+  signal?.throwIfAborted();
+  if (disposalUnconfirmed) return unavailable("A previous check container could not be confirmed disposed by this sandbox module.");
+  if (sandboxActive) return unavailable("Another sandbox check is already running in this sandbox module.");
+  sandboxActive = true;
+  try {return await runExclusiveContainer(profile, input, timeoutMs, signal);}
+  finally {sandboxActive = false;}
+}
+
+async function runExclusiveContainer(profile: (name: string) => string[], input: string, timeoutMs: number, signal?: AbortSignal): Promise<SandboxResult> {
   const info = await podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.CgroupsVersion}}"], 10000, undefined, signal);
   signal?.throwIfAborted();
-  if (disposalUnconfirmed) return unavailable("A previous check container could not be confirmed disposed in this process.");
   if (info.code !== 0 || info.output !== "true v2") {
     return unavailable("Rootless local Podman with cgroup v2 is required.");
   }
