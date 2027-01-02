@@ -183,6 +183,52 @@ async function hasCustomNpmConfig(
   return false;
 }
 
+// The manifest remains unchanged, so the head citation is the surviving caller
+// while the deleted server is proven from the two pinned Git revisions.
+async function deletedDefaultStart(snapshot:Snapshot, path:string, configs:Map<string,boolean>):Promise<Finding | undefined> {
+  const refs = {head:snapshot.head, mergeBase:snapshot.merge_base, read:snapshot.read};
+  const changes = snapshot.changes.map(change => ({...change}));
+  const unchanged = () => snapshot.head === refs.head && snapshot.merge_base === refs.mergeBase && snapshot.read === refs.read
+    && snapshot.changes.length === changes.length && snapshot.changes.every((change,index) => {
+      const old = changes[index]!;
+      return change.path === old.path && change.status === old.status && change.previousPath === old.previousPath && change.copied === old.copied;
+    });
+  const manifestPath = path.slice(0,path.lastIndexOf("/") + 1) + "package.json";
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(refs.head) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(refs.mergeBase)
+    || refs.head.length !== refs.mergeBase.length || refs.head === refs.mergeBase
+    || changes.filter(change => change.path === path && change.status === "deleted").length !== 1
+    || changes.filter(change => change.path === path).length !== 1
+    || privateReviewPath(path) || privateReviewPath(manifestPath) || path.length > 4096
+    || path.split("/").some(part => !/^[A-Za-z0-9_$~-][A-Za-z0-9_.$~-]*$/.test(part))
+    || changes.some(change => change.path === manifestPath || change.previousPath === manifestPath || change.previousPath === path)) return;
+  try {
+    const previousServer = await snapshot.read("merge_base",path);
+    if (!unchanged() || previousServer.kind !== "text") return;
+    const currentServer = await snapshot.read("head",path);
+    if (!unchanged() || currentServer.kind !== "missing") return;
+    const before = await snapshot.read("merge_base",manifestPath);
+    if (!unchanged() || before.kind !== "text") return;
+    const beforeText = before.text;
+    const after = await snapshot.read("head",manifestPath);
+    if (!unchanged() || after.kind !== "text" || beforeText !== after.text) return;
+    const afterText = after.text;
+    const parsed = parseManifest({kind:"text",text:afterText});
+    if (parsed.kind !== "valid" || Object.keys(parsed.scripts).length > scriptBudget || Object.hasOwn(parsed.scripts,"start")
+      || Object.hasOwn(parsed.scripts,"prestart") || Object.hasOwn(parsed.scripts,"poststart")) return;
+    const lines = scriptLines(afterText);
+    const caller = Object.entries(parsed.scripts).find(([key,value]) => targetOf(value) === "start" && simpleName.test(key)
+      && !privateSummaryIdentifier(key) && !Object.hasOwn(parsed.scripts,"pre" + key) && !Object.hasOwn(parsed.scripts,"post" + key)
+      && !!lines.get(key));
+    if (!caller || await hasCustomNpmConfig(snapshot,manifestPath,configs,"merge_base")
+      || await hasCustomNpmConfig(snapshot,manifestPath,configs,"head") || !unchanged()) return;
+    return {id:`deleted-default-start:${path}`, severity:"medium", title:"Deleted default npm start server",
+      trigger:`Run npm run ${caller[0]} in this package from a clean case-sensitive checkout with default npm settings.`,
+      impact:"The unchanged caller delegates to npm start. The regular package-root server.js existed at merge base but is missing at head, so npm reports a missing start script.",
+      fix:"Restore the package-root server.js, define a start script, or update the caller.",
+      evidence:{sha:refs.head,path:manifestPath,line:lines.get(caller[0])!}};
+  } catch {return;}
+}
+
 export async function inspect(snapshot: Snapshot): Promise<Inspection & {packageDetail?:string}> {
   const result: Inspection = {
     changes: [], findings: [], coverage: [],
@@ -191,6 +237,7 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection & {package
   let manifestCount = 0;
   let packageDetail:string | undefined;
   let withheldPackageDetail = false;
+  let deletedStartCount = 0;
   const configs = new Map<string, boolean>();
   for (const { path, status, previousPath, copied } of snapshot.changes) {
     const privatePath = privateReviewPath(path) || (previousPath !== undefined && privateReviewPath(previousPath));
@@ -201,6 +248,12 @@ export async function inspect(snapshot: Snapshot): Promise<Inspection & {package
       gap = "A changed path was withheld by the privacy filter.";
     } else if (path.split("/").at(-1) !== "package.json") {
       gap = "Outside the package manifest checks.";
+      if (path.split("/").at(-1) === "server.js" && status === "deleted" && !previousPath && !copied) {
+        if (++deletedStartCount <= 8) {
+          const finding = await deletedDefaultStart(snapshot,path,configs);
+          if (finding) result.findings.push(finding);
+        } else gap += " Deleted default-server checks reached their per-review limit.";
+      }
     } else if (status === "deleted") {
       gap = "Impact of removing this package was not assessed.";
     } else if (previousPath && previousPath.split("/").at(-1) !== "package.json") {
