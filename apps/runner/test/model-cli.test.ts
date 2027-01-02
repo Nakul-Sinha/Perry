@@ -22,13 +22,15 @@ for (const scenario of ["empty-cart", "cart-refactor", "unchanged-consumer"]) {
       assert.match(output, /DO NOT MERGE/);
       assert.match(output, /Empty cart throws/);
       assert.match(output, /cart\.mjs:1/);
+      assert.match(output, /Source evidence: `cart\.mjs:1`/);
+      assert.doesNotMatch(output, /Static evidence:/);
     } else if (scenario === "unchanged-consumer") {
       assert.match(output, /DO NOT MERGE/);
       assert.match(output, /1 material finding,/);
       assert.equal((output.match(/^\d+\. \*\*\w+\*\*/gm) ?? []).length, 1);
       assert.match(output, /Missing named export: total/);
       const head = /Head `([a-f0-9]{40,64})`/.exec(output)![1];
-      assert.ok(output.includes("Static evidence: `invoice.mjs:1` at `" + head + "`"));
+      assert.ok(output.includes("Source evidence: `invoice.mjs:1` at `" + head + "`"));
       assert.ok(output.includes("Independently verified provider: `total.mjs:1` at `" + head + "`"));
     } else {
       assert.match(output, /HOLD/);
